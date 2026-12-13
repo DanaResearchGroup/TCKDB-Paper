@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,38 @@ from typing import Any
 #: The channel and point the network's rate is read at, as ``(reactants, products, temperature K, pressure bar)``.
 REFERENCE_POINT = (("NH3N",), ("N2H3",), 1000.0, 1.0)
 ATM_PER_BAR = 1.0 / 1.01325
+
+
+def with_every_reaction_species_declared(text: str) -> str:
+    """``text`` with each species a reaction names added to its SPECIES section.
+
+    Arkane declares only the isomers there (the reactant channel ``NH3N`` is named in reactions and not declared), and
+    the parser refuses a reaction that names an undeclared species. Nothing else in the file changes.
+    """
+    lines = text.splitlines()
+    declared: set[str] = set()
+    names: list[str] = []
+    section = None
+    species_end = None
+    for index, line in enumerate(lines):
+        word = line.strip().split()[0].upper() if line.strip() else ""
+        if word in {"ELEMENTS", "SPECIES", "THERMO", "REACTIONS"} and not line.startswith((" ", "\t")):
+            section = word
+        elif word == "END":
+            if section == "SPECIES":
+                species_end = index
+            section = None
+        elif section == "SPECIES" and word:
+            declared.update(line.split("!")[0].split())
+        elif section == "REACTIONS" and word and not line.startswith((" ", "\t", "!")):
+            fields = line.split("!")[0].split()
+            equation = "".join(fields[:-3]) if len(fields) > 3 else ""
+            for side in re.split(r"<=>|=>|=", equation.replace("(+M)", "").replace("(+m)", "")):
+                names += [n for n in side.split("+") if n]
+    missing = [n for n in dict.fromkeys(names) if n not in declared]
+    if not missing or species_end is None:
+        return text
+    return "\n".join([*lines[:species_end], *missing, *lines[species_end:]]) + "\n"
 
 
 def chemkin_reference_rate(root: Path) -> dict[str, Any] | None:
@@ -35,7 +68,7 @@ def chemkin_reference_rate(root: Path) -> dict[str, Any] | None:
     from tckdb_chemkin.parser import parse_mechanism
 
     reactants, products, temperature, pressure = REFERENCE_POINT
-    for reaction in parse_mechanism(path.read_text()).reactions:
+    for reaction in parse_mechanism(with_every_reaction_species_declared(path.read_text())).reactions:
         names = (tuple(sorted(n for _, n in reaction.reactants)), tuple(sorted(n for _, n in reaction.products)))
         if names != (tuple(sorted(reactants)), tuple(sorted(products))) or reaction.chebyshev is None:
             continue

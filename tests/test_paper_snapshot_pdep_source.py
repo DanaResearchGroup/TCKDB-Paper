@@ -121,3 +121,44 @@ def test_without_a_data_root_the_payload_attaches_no_logs(modules):
     built = modules.pdep_payload.build(RUN)
     assert built["ingestion"]["output_log_attachments"] == 0
     assert built["ingestion"]["data_files_from_data_root"] == []
+
+
+# --- the reference rate read from Arkane's chem.inp ----------------------------------------------------------------
+
+CHEM_INP = """ELEMENTS
+H
+N
+END
+
+SPECIES
+N2H3
+H2
+END
+
+THERMO
+END
+
+REACTIONS    KCAL/MOLE   MOLES
+
+NH3N(+M)<=>N2H3(+M)                                 1.000e+00 0.000     0.000
+    TCHEB/ 300.000   3000.000 /
+    PCHEB/ 0.010     98.692   /
+    CHEB/ 2 2/
+    CHEB/ 3.164e+00    -1.125e-01  /
+    CHEB/ 2.506e+00    4.096e-02   /
+
+H+H<=>H2(+M)                                        1.000e+00 0.000     0.000
+    TCHEB/ 300.000   3000.000 /
+    PCHEB/ 0.010     98.692   /
+    CHEB/ 2 2/
+    CHEB/ 3.164e+00    -1.125e-01  /
+    CHEB/ 2.506e+00    4.096e-02   /
+
+END
+"""
+
+
+def test_the_reference_rate_is_read_when_chem_inp_names_a_species_its_species_section_omits(modules, tmp_path):
+    (tmp_path / "chem.inp").write_text(CHEM_INP)
+    found = modules.pdep_payload.chemkin_reference_rate(tmp_path)
+    assert found is not None and found["channel"] == "NH3N -> N2H3" and found["k_from_chem_inp"] > 0
