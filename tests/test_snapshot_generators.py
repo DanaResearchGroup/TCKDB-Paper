@@ -175,12 +175,30 @@ def test_thermo_selection_outcomes_names_the_sole_eligible_record_as_the_only_on
 def test_thermo_selection_outcomes_says_when_a_record_declares_nothing(db_session):
     species = make_species(db_session, smiles="CCC")
     entry = make_species_entry(db_session, species=species)
-    make_thermo_scalar(db_session, species_entry=entry)  # no target, no phase
+    make_thermo_scalar(db_session, species_entry=entry, thermodynamic_target_kind=None)  # no target, no phase
 
     out = snapshot_generators.thermo_selection_outcomes(db_session)
     row = next(r for r in out["entries"] if r["species_entry_ref"] == entry.public_ref)
     assert row["outcome"] == "no_applicable_candidate"
     assert "thermodynamic_target_not_declared" in row["reason_codes"]
+
+
+def test_thermo_selection_outcomes_counts_the_reference_tier_records_the_selection_leaves_out(db_session):
+    species = make_species(db_session, smiles="CCCCC")
+    entry = make_species_entry(db_session, species=species)
+    backed = _declared_gas_thermo(db_session, entry)
+    unbacked = make_thermo_scalar(db_session, species_entry=entry, backed=False)
+    unbacked.thermodynamic_target_kind = ThermoTargetKind.equilibrium_ensemble
+    unbacked.phase = PhaseKind.gas
+    db_session.flush()
+
+    out = snapshot_generators.thermo_selection_outcomes(db_session)
+    row = next(r for r in out["entries"] if r["species_entry_ref"] == entry.public_ref)
+    assert row["thermo_records"] == 1 and row["selected_thermo_ref"] == backed.public_ref
+    assert row["reference_tier_records_left_out"] == 1
+    assert out["reference_tier"]["records_left_out"] >= 1
+    assert out["reference_tier"]["species_entries_with_only_reference_tier_records"] >= 0
+    assert "asked without include_reference" in out["reference_tier"]["note"]
 
 
 def test_structure_selection_outcomes_report_an_outcome_per_grain_and_name_no_first_record(db_session):

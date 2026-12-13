@@ -82,7 +82,9 @@ EXPECTED_OUTPUTS = (
 )
 
 #: Config keys holding local paths or host names; omitted from ``build_record.json``.
-PATH_KEYS = frozenset({"root", "fixture_dir", "adapter_path", "arc_path", "runs_root", "arkane_dir", "recorded_hosts"})
+PATH_KEYS = frozenset(
+    {"root", "fixture_dir", "adapter_path", "arc_path", "runs_root", "arkane_dir", "data_root", "transport_sources", "recorded_hosts"}
+)
 TOP_LEVEL_KEYS = frozenset(
     {"instance", "adapter_path", "sources", "accounts", "expected_outputs", "curation", "chemkin_export"}
 )
@@ -637,8 +639,7 @@ def main(argv: list[str] | None = None) -> int:
             exports["expected_outputs"] = [ln for ln in printed if re.match(r"^[0-9a-f]{64}  ", ln)]
             exports["archive_sha256"] = hashlib.sha256(archive.read_bytes()).hexdigest()
             print("[export] image ...")
-            version = image.PINS["tckdb"]["image_version_tag"].rsplit(":", 1)[1]
-            exports["image"] = image.save(out_dir / f"tckdb-api-{version}.tar.gz")
+            exports["image"] = image.save(out_dir / f"tckdb-api-{image.saved_version()}.tar.gz")
 
     finally:
         report.write(out_dir / "build_report.json")

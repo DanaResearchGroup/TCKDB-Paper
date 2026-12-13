@@ -417,7 +417,7 @@ def transition_state_evidence(session: Session) -> dict[str, Any]:
             {
                 "transition_state_entry_ref": entry.public_ref,
                 "transition_state_ref": entry.transition_state.public_ref,
-                "reaction": equation(entry.transition_state.reaction_entry.reaction),
+                "reaction": equation(entry.transition_state.reaction_entry),
                 "label": entry.transition_state.label,
                 "review_state": _review_status(session, SubmissionRecordType.transition_state_entry, entry.id),
                 "calculations": len(calculations),

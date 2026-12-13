@@ -160,13 +160,14 @@ def test_the_servers_own_line_writer_output_is_canonical(compare):
 # --- main() end to end -------------------------------------------------------------------------------------------
 
 
-def _build(tmp_path: Path, name: str, artifact: dict, manifest: dict) -> Path:
+def _build(tmp_path: Path, name: str, artifact: dict, manifest: dict, extra_rows: list[dict] | None = None) -> Path:
     build = tmp_path / name
     (build / "expected_outputs").mkdir(parents=True)
     (build / "expected_outputs" / "one.json").write_text("{}")
     rows = [
         {"record_type": "row", "table": "release_artifact", "values": artifact},
         {"record_type": "row", "table": "release_manifest", "values": manifest},
+        *(extra_rows or []),
     ]
     with tarfile.open(build / "tckdb.archive", "w") as tar:
         for member, payload in (
@@ -204,3 +205,91 @@ def test_a_regeneration_without_the_chemkin_export_passes_only_when_told(compare
     assert compare.main([str(one), str(two), "--without-chemkin-export"]) == 0
     out = capsys.readouterr().out
     assert "(not compared)" in out and "RESULT: no difference" in out
+
+
+# --- the approval sample is drawn by a seed that differs between builds -------------------------------------------
+
+
+def _sampled(
+    sample_id: int, record_id: int, *, reason: str = "unflagged_sample", ref: str | None = None, kind: str = "calculation"
+) -> dict:
+    return {
+        "record_type": "row",
+        "table": "submission_approval_sample_record",
+        "values": {
+            "id": sample_id * 100 + record_id, "sample_id": sample_id, "record_type": kind,
+            "record_id": record_id, "record_ref": ref or "calc_" + "a" * 26, "reason": reason, "checked_by": 5,
+            "checked_at": "2026-01-01T00:00:00",
+        },
+    }
+
+
+def _pair(compare, tmp_path, rows_one, rows_two):
+    one = _build(tmp_path, "one", *_release([{"record_ref": "a", "n": 1}]), extra_rows=rows_one)
+    two = _build(tmp_path, "two", *_release([{"record_ref": "a", "n": 1}]), extra_rows=rows_two)
+    return one, two
+
+
+def test_the_records_an_approval_sample_drew_are_an_explained_difference_not_a_masked_one(compare, tmp_path, capsys):
+    one, two = _pair(compare, tmp_path, [_sampled(1, 11), _sampled(1, 12)], [_sampled(1, 21), _sampled(1, 22)])
+    assert compare.main([str(one), str(two)]) == 0
+    out = capsys.readouterr().out
+    assert "RESULT: no difference" in out
+    assert '"approval_sample_records_drawn"' in out and '"same_record_in_both_builds": 0' in out
+
+
+@pytest.mark.parametrize(
+    "rows_two",
+    [
+        [_sampled(1, 21)],  # a record fewer was drawn
+        [_sampled(1, 21), _sampled(1, 22, reason="flagged")],  # a record drawn for another reason
+        [_sampled(2, 21), _sampled(2, 22)],  # drawn for another approval
+    ],
+)
+def test_a_difference_in_how_many_records_were_drawn_or_why_still_fails(compare, tmp_path, capsys, rows_two):
+    one, two = _pair(compare, tmp_path, [_sampled(1, 11), _sampled(1, 12)], rows_two)
+    assert compare.main([str(one), str(two)]) == 1
+    assert "submission_approval_sample_record" in capsys.readouterr().out
+
+
+def test_any_other_row_difference_still_fails_beside_a_sample_difference(compare, tmp_path, capsys):
+    other = {"record_type": "row", "table": "species", "values": {"id": 1, "smiles": "C"}}
+    one, two = _pair(compare, tmp_path, [_sampled(1, 11), other], [_sampled(1, 21), {**other, "values": {"id": 1, "smiles": "CC"}}])
+    assert compare.main([str(one), str(two)]) == 1
+
+
+# --- rows whose context hash covers refs and timestamps held inside the context -------------------------------------
+
+
+def _assessed(created_at: str, context_hash: str, *, outcome: str = "passed") -> dict:
+    return {
+        "record_type": "row",
+        "table": "record_machine_review",
+        "values": {
+            "id": 1,
+            "check_outcome": outcome,
+            "context_hash": context_hash,
+            "context_json": {"artifacts": [{"created_at": created_at, "note": "x", "ref": "art_" + "a" * 26}]},
+        },
+    }
+
+
+def test_a_context_hash_over_nested_timestamps_is_not_a_difference(compare, tmp_path, capsys):
+    one, two = _pair(compare, tmp_path, [_assessed("2026-01-01T00:00:00.5", "h1")], [_assessed("2026-02-02T09:09:09.1", "h2")])
+    assert compare.main([str(one), str(two)]) == 0
+    assert "RESULT: no difference" in capsys.readouterr().out
+
+
+def test_a_changed_value_beside_a_changed_context_hash_still_fails(compare, tmp_path, capsys):
+    one, two = _pair(
+        compare, tmp_path, [_assessed("2026-01-01T00:00:00.5", "h1")], [_assessed("2026-01-01T00:00:00.5", "h2", outcome="failed")]
+    )
+    assert compare.main([str(one), str(two)]) == 1
+    assert "record_machine_review" in capsys.readouterr().out
+
+
+def test_the_record_types_an_approval_sample_drew_may_differ(compare, tmp_path, capsys):
+    one, two = _pair(
+        compare, tmp_path, [_sampled(1, 11), _sampled(1, 12)], [_sampled(1, 21, kind="thermo"), _sampled(1, 22, kind="species_entry")]
+    )
+    assert compare.main([str(one), str(two)]) == 0

@@ -66,3 +66,12 @@ def test_the_postgres_image_is_pinned_by_digest_and_matches_tckdb_and_ci():
     assert image in (ROOT / "tckdb" / "docker-compose.yml").read_text()
     assert image in (ROOT / ".github" / "workflows" / "ci.yml").read_text()
     assert PINS["tckdb"]["image_digest"].startswith("sha256:")
+
+
+def test_a_commit_pin_names_the_image_as_its_version_tag():
+    tckdb = PINS["tckdb"]
+    if tckdb["tag"]:
+        assert tckdb["image_version_tag"].endswith(":" + tckdb["tag"].removeprefix("v"))
+    else:
+        assert tckdb["image_version_tag"] == tckdb["image"]
+    assert tckdb["image_version_tag_digest"] == tckdb["image_digest"]

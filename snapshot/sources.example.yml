@@ -89,10 +89,15 @@ sources:
   #   - set_2/run_23
 
   # Source 3: the N2H3 pressure-dependent network (Keslin et al., PCCP 2025), through the PDep ingester. The directory
-  # must hold the Arkane run's input.py, output.py and supporting_information.csv.
+  # must hold the Arkane run's input.py, output.py and supporting_information.csv. data_root is the directory the run's
+  # relative file names (the electronic-structure output logs, the statmech data files) resolve under; the build attaches
+  # the output logs it finds there to the network's calculations. transport_sources is an optional file declaring the
+  # species' transport data; without it the species are deposited with no transport declaration.
   # pdep_network:
   #   enabled: true
   #   arkane_dir: /path/to/Final_Final_CCSDT_F12_Aug_F12
+  #   data_root: /path/to/Arkane_CCSDT_data
+  #   transport_sources: /path/to/transport_sources.yml
 
 # Optional: curation beyond approving every submission (needs arc_runs). See "Curation is a demonstration" in README.md.
 # curation:

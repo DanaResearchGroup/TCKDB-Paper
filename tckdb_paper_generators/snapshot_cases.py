@@ -61,10 +61,11 @@ from tckdb_paper_generators.generators import (
 from tckdb_paper_generators.snapshot_generators import (
     _level_label,
     _selection_session,
-    _side,
     _software_label,
     content_key,
+    entry_sides,
     equation,
+    reaction_sides,
 )
 
 USE_CASE_REACTANTS = ("C", "[OH]")
@@ -79,8 +80,8 @@ NETWORK_PRESSURE_BAR = 1.0
 H298_TEMPERATURE_K = 298.15
 CP_TEMPERATURE_K = 300.0
 
+#: The kinetics question every selection asks, besides ``reactant_side`` (the entry's written reactants, by ref).
 KINETICS_QUESTION = {
-    "direction": "forward",
     "target": {"kind": "whole_reaction"},
     "coefficient_basis": "elementary_coefficient",
     "temperature_min_k": 300.0,
@@ -117,32 +118,49 @@ def _species_key(species: Species) -> tuple:
     return (species.inchi_key, species.multiplicity)
 
 
-def _side_keys(reaction: ChemReaction, role: str) -> tuple:
-    keys: list[tuple] = []
+def _reaction_keys(reaction: ChemReaction) -> frozenset:
+    """A stored reaction as the unordered pair of its sides, each a sorted tuple of (InChIKey, multiplicity)."""
+    sides: dict[int, list[tuple]] = {}
     for participant in reaction.participants:
-        if _v(participant.role) == role:
-            keys += [_species_key(participant.species)] * participant.stoichiometry
-    return tuple(sorted(keys))
+        sides.setdefault(participant.side, []).extend([_species_key(participant.species)] * participant.stoichiometry)
+    return frozenset(tuple(sorted(keys)) for keys in sides.values())
 
 
 def _reactions_with(session: Session, reactants: tuple[str, ...], products: tuple[str, ...]) -> list[ChemReaction]:
-    """Stored reactions whose reactant and product SMILES are exactly these, in this direction."""
-    wanted = (tuple(sorted(reactants)), tuple(sorted(products)))
+    """Live stored reactions whose two sides are exactly these SMILES, in either orientation."""
+    wanted = tuple(sorted((tuple(sorted(reactants)), tuple(sorted(products)))))
     species_ids = list(session.scalars(select(Species.id).where(Species.smiles == reactants[0])))
     if not species_ids:
         return []
     reaction_ids = set(
         session.scalars(select(ReactionParticipant.reaction_id).where(ReactionParticipant.species_id.in_(species_ids)))
     )
-    found = []
-    for reaction in session.scalars(select(ChemReaction).where(ChemReaction.id.in_(reaction_ids))):
-        sides = (
-            tuple(sorted(_side(reaction, "reactant").split(" + "))),
-            tuple(sorted(_side(reaction, "product").split(" + "))),
+    found = [
+        reaction
+        for reaction in session.scalars(
+            select(ChemReaction).where(
+                ChemReaction.id.in_(reaction_ids), ChemReaction.merged_into_chem_reaction_id.is_(None)
+            )
         )
-        if sides == wanted:
-            found.append(reaction)
-    return sorted(found, key=lambda r: (equation(r), r.reversible))
+        if reaction_sides(reaction) == wanted
+    ]
+    return sorted(found, key=lambda r: (equation(r), r.id))
+
+
+def _entries_written(
+    reactions: list[ChemReaction], reactants: tuple[str, ...], products: tuple[str, ...]
+) -> list[ReactionEntry]:
+    """The entries of these reactions that write the given reactants and products in that orientation."""
+    wanted = (tuple(sorted(reactants)), tuple(sorted(products)))
+    return [entry for reaction in reactions for entry in reaction.entries if entry_sides(entry) == wanted]
+
+
+def _selection_request(session: Session, entry: ReactionEntry) -> dict[str, Any]:
+    """The kinetics question for one entry: its written reactants (species-entry refs) and the fixed question."""
+    from app.services.reaction_orientation import entry_ref_sides
+
+    _, sides = entry_ref_sides(session, [entry.id])[entry.id]
+    return {"reactant_side": list(sides.consumes), **KINETICS_QUESTION}
 
 
 def _review_status(session: Session, record_type: SubmissionRecordType, record_id: int) -> str:
@@ -177,7 +195,7 @@ def _calculation_owner(calc: Calculation) -> str:
         species = calc.species_entry.species
         return f"{species.smiles} (multiplicity {species.multiplicity})"
     if calc.transition_state_entry is not None:
-        return "transition state of " + (equation(calc.transition_state_entry.transition_state.reaction_entry.reaction) or "")
+        return "transition state of " + (equation(calc.transition_state_entry.transition_state.reaction_entry) or "")
     return "(no owner)"
 
 
@@ -235,7 +253,7 @@ def _submission_context(session: Session, submissions: list[Submission]) -> dict
             if link.record_type is SubmissionRecordType.reaction_entry:
                 entry = session.get(ReactionEntry, link.record_id)
                 if entry is not None:
-                    reactions.add(equation(entry.reaction) or "")
+                    reactions.add(equation(entry) or "")
             elif link.record_type is SubmissionRecordType.transition_state:
                 ts = session.get(TransitionState, link.record_id)
                 if ts is not None and ts.label:
@@ -435,13 +453,13 @@ def _transition_state_rows(session: Session, entry: ReactionEntry) -> list[dict[
 
 
 def _selection_assessment(session: Session, kinetics: Kinetics) -> dict[str, Any]:
-    """How the kinetics selection route assesses this record for a forward, whole-reaction, 300-1000 K question."""
+    """How the kinetics selection route assesses this record for a whole-reaction, 300-1000 K question about the entry\'s written reactants."""
     from app.schemas.reads.scientific_kinetics_selection import KineticsSelectionRequest
     from app.services.kinetics_selection.public import run_selection
 
-    body = KineticsSelectionRequest.model_validate(KINETICS_QUESTION)
     work, owned = _selection_session(session)
     try:
+        body = KineticsSelectionRequest.model_validate(_selection_request(work, kinetics.reaction_entry))
         manifest = run_selection(work, reaction_entry_id=kinetics.reaction_entry_id, body=body).manifest
     finally:
         if owned:
@@ -521,7 +539,7 @@ def _use_case_record(session: Session, kinetics: Kinetics) -> dict[str, Any]:
     submissions = _submissions_of(session, SubmissionRecordType.kinetics, kinetics.id)
     return {
         "kinetics_ref": kinetics.public_ref,
-        "reaction": equation(kinetics.reaction_entry.reaction),
+        "reaction": equation(kinetics.reaction_entry),
         "scientific_origin": _v(kinetics.scientific_origin),
         "review_status": _review_status(session, SubmissionRecordType.kinetics, kinetics.id),
         "released_in": _released_in(session, SubmissionRecordType.kinetics, kinetics.id),
@@ -558,7 +576,7 @@ def _use_case_record(session: Session, kinetics: Kinetics) -> dict[str, Any]:
 def _brief_kinetics(session: Session, kinetics: Kinetics) -> dict[str, Any]:
     return {
         "kinetics_ref": kinetics.public_ref,
-        "reaction": equation(kinetics.reaction_entry.reaction),
+        "reaction": equation(kinetics.reaction_entry),
         "scientific_origin": _v(kinetics.scientific_origin),
         "model_kind": _v(kinetics.model_kind),
         "source": _source_label(kinetics),
@@ -567,26 +585,24 @@ def _brief_kinetics(session: Session, kinetics: Kinetics) -> dict[str, Any]:
     }
 
 
-def _kinetics_on(session: Session, reactions: list[ChemReaction]) -> list[Kinetics]:
-    if not reactions:
+def _kinetics_on(session: Session, entries: list[ReactionEntry]) -> list[Kinetics]:
+    if not entries:
         return []
-    entry_ids = list(
-        session.scalars(select(ReactionEntry.id).where(ReactionEntry.reaction_id.in_([r.id for r in reactions])))
-    )
-    return list(session.scalars(select(Kinetics).where(Kinetics.reaction_entry_id.in_(entry_ids))))
+    return list(session.scalars(select(Kinetics).where(Kinetics.reaction_entry_id.in_([e.id for e in entries]))))
 
 
 def use_case_ch4_oh(session: Session) -> dict[str, Any]:
     """The computed rate coefficient of C + [OH] => O + [CH3]: fit, k(300 K), transition state, levels and warnings."""
-    forward = _reactions_with(session, USE_CASE_REACTANTS, USE_CASE_PRODUCTS)
-    reverse = _reactions_with(session, USE_CASE_PRODUCTS, USE_CASE_REACTANTS)
+    reactions = _reactions_with(session, USE_CASE_REACTANTS, USE_CASE_PRODUCTS)
+    forward = _entries_written(reactions, USE_CASE_REACTANTS, USE_CASE_PRODUCTS)
+    reverse = _entries_written(reactions, USE_CASE_PRODUCTS, USE_CASE_REACTANTS)
     records = _kinetics_on(session, forward)
     computed = [k for k in records if _v(k.scientific_origin) == "computed"]
     others = [k for k in records if _v(k.scientific_origin) != "computed"]
     rows = sorted((_use_case_record(session, k) for k in computed), key=content_key)
     return {
         "reaction_asked": " + ".join(USE_CASE_REACTANTS) + " => " + " + ".join(USE_CASE_PRODUCTS),
-        "stored_reactions": [equation(r) for r in forward],
+        "stored_reactions": [equation(r) for r in reactions],
         "computed_records": rows,
         "computed_record_count": len(rows),
         "other_origin_records_of_this_reaction": sorted((_brief_kinetics(session, k) for k in others), key=content_key),
@@ -595,7 +611,8 @@ def use_case_ch4_oh(session: Session) -> dict[str, Any]:
         ),
         "note": (
             "Records of other origin on this reaction are listed separately, not in computed_records. "
-            "The reverse reaction is a separate stored reaction; its records are listed for reference only."
+            "The two orientations are one stored reaction; records on an entry that writes the reaction the other way "
+            "round are listed for reference only."
         ),
     }
 
@@ -644,7 +661,7 @@ def _edit_trial(session: Session, kinetics: Kinetics, statements) -> dict[str, A
     after = session.scalar(select(Kinetics.a).where(Kinetics.id == kinetics.id))
     return {
         "kinetics_ref": kinetics.public_ref,
-        "reaction": equation(kinetics.reaction_entry.reaction),
+        "reaction": equation(kinetics.reaction_entry),
         "review_status": _review_status(session, SubmissionRecordType.kinetics, kinetics.id),
         "ever_approved": session.scalar(
             select(RecordReview.first_approved_at.is_not(None)).where(
@@ -664,7 +681,7 @@ def approved_record_edits(session: Session) -> dict[str, Any]:
     database is left as it was. The approved record is the computed record of C + [OH] => O + [CH3]; the control is
     every rejected rate record, which has never been approved.
     """
-    forward = _reactions_with(session, USE_CASE_REACTANTS, USE_CASE_PRODUCTS)
+    forward = _entries_written(_reactions_with(session, USE_CASE_REACTANTS, USE_CASE_PRODUCTS), USE_CASE_REACTANTS, USE_CASE_PRODUCTS)
     approved = [
         k
         for k in _kinetics_on(session, forward)
@@ -859,6 +876,56 @@ def _evaluate(session: Session, nk: NetworkKinetics) -> dict[str, Any]:
     }
 
 
+def _network_calculations(network: Network):
+    """The calculations the network's own submission deposited."""
+    submissions = select(SubmissionRecordLink.submission_id).where(
+        SubmissionRecordLink.record_type == SubmissionRecordType.network, SubmissionRecordLink.record_id == network.id
+    )
+    return select(SubmissionRecordLink.record_id).where(
+        SubmissionRecordLink.record_type == SubmissionRecordType.calculation,
+        SubmissionRecordLink.submission_id.in_(submissions),
+    )
+
+
+def _network_output_logs(session: Session, network: Network) -> dict[str, int]:
+    """Output logs stored on the calculations the network's own submission deposited (other sources' logs on the same
+    species are not counted)."""
+    from app.db.models.calculation import CalculationArtifact
+    from app.db.models.common import ArtifactKind
+
+    calculations = _network_calculations(network)
+    rows = list(
+        session.execute(
+            select(CalculationArtifact.calculation_id, CalculationArtifact.sha256, CalculationArtifact.masking_rule).where(
+                CalculationArtifact.kind == ArtifactKind.output_log, CalculationArtifact.calculation_id.in_(calculations)
+            )
+        )
+    )
+    return {
+        "files": len(rows),
+        "distinct_files": len({sha for _, sha, _ in rows}),
+        "stored_masked": sum(1 for _, _, rule in rows if rule is not None),
+        "calculations_with_a_log": len({calc for calc, _, _ in rows}),
+    }
+
+
+def _network_software(session: Session, network: Network) -> list[dict[str, Any]]:
+    """The program and version each calculation of the network's submission cites, counted by calculation type."""
+    from app.db.models.software import Software, SoftwareRelease
+
+    rows = session.execute(
+        select(Software.name, SoftwareRelease.version, Calculation.type)
+        .join(SoftwareRelease, SoftwareRelease.software_id == Software.id)
+        .join(Calculation, Calculation.software_release_id == SoftwareRelease.id)
+        .where(Calculation.id.in_(_network_calculations(network)))
+    )
+    counts = Counter((name, version, _v(kind)) for name, version, kind in rows)
+    return [
+        {"software": name, "version": version, "calculation_type": kind, "calculations": count}
+        for (name, version, kind), count in sorted(counts.items(), key=lambda item: tuple(str(x) for x in item[0]))
+    ]
+
+
 def network_n2h3(session: Session) -> dict[str, Any]:
     """Per stored network: wells, channels by kind, k(T, P) forms; and k(1000 K, 1 bar) of NH3N -> N2H3."""
     out = []
@@ -900,6 +967,8 @@ def network_n2h3(session: Session) -> dict[str, Any]:
                 "channels": channel_rows,
                 "kinetics_forms_by_model_kind": dict(sorted(forms.items())),
                 "solves": len(network.solves),
+                "output_logs": _network_output_logs(session, network),
+                "software_cited": _network_software(session, network),
                 "nh3n_to_n2h3": sorted(target, key=content_key),
             }
         )
@@ -953,10 +1022,22 @@ def _merge_cause(first, later) -> tuple[str, str]:
     """Why ``later`` shares the stored reaction of ``first``: a cause code and its explanation."""
     same_labels = (first.reactant_names, first.product_names) == (later.reactant_names, later.product_names)
     forms = (_form(first), _form(later))
+    if (first.reactant_names, first.product_names) == (later.product_names, later.reactant_names) and not same_labels:
+        return (
+            "written_in_the_opposite_direction",
+            "the same reaction written the other way round; a reaction is the unordered pair of its sides, so both "
+            "lines are one stored reaction",
+        )
     if not same_labels:
         return (
             "different_labels_same_species",
             "the two lines name different CHEMKIN species that resolve to the same stored species",
+        )
+    if first.reversible != later.reversible:
+        return (
+            "reversibility_differs",
+            "the same reaction written twice, reversible (<=>) on one line and not on the other; reversibility is "
+            "stated by the rate record, not by the reaction",
         )
     if first.duplicate and later.duplicate:
         return (
@@ -982,7 +1063,7 @@ def chemkin_reconciliation(session: Session) -> dict[str, Any]:
     """Reactions of the committed formic acid model file against the rate records and reactions stored from it.
 
     Species names are matched to stored species through identical NASA7 coefficients; a line's stored reaction is
-    the stored reaction with the same participants, direction and reversibility. Lines are listed in file order.
+    the stored reaction with the same two sides (a reaction is the unordered pair of its sides). Lines are listed in file order.
     """
     mechanism = _parse_fixture_mechanism()
     from tckdb_chemkin.normalizer import normalize_mechanism
@@ -1003,15 +1084,14 @@ def chemkin_reconciliation(session: Session) -> dict[str, Any]:
     )
     stored_reaction_ids = {k.reaction_entry.reaction_id for k in stored_records}
 
-    stored_keys: dict[tuple, ChemReaction] = {}
+    stored_keys: dict[frozenset, ChemReaction] = {}
     for reaction in session.scalars(select(ChemReaction).where(ChemReaction.id.in_(stored_reaction_ids))) if stored_reaction_ids else []:
-        reactants: Counter[int] = Counter()
-        products: Counter[int] = Counter()
+        sides: dict[int, Counter[int]] = {}
         for participant in reaction.participants:
-            (reactants if _v(participant.role) == "reactant" else products)[participant.species_id] += participant.stoichiometry
-        stored_keys[(reaction.reversible, tuple(sorted(reactants.items())), tuple(sorted(products.items())))] = reaction
+            sides.setdefault(participant.side, Counter())[participant.species_id] += participant.stoichiometry
+        stored_keys[frozenset(tuple(sorted(side.items())) for side in sides.values())] = reaction
 
-    def key_of(rxn) -> tuple | None:
+    def key_of(rxn) -> frozenset | None:
         if any(name not in species_by_label for name in rxn.reactant_names + rxn.product_names):
             return None
         reactants: Counter[int] = Counter()
@@ -1020,7 +1100,7 @@ def chemkin_reconciliation(session: Session) -> dict[str, Any]:
             reactants[species_by_label[name]] += coefficient
         for coefficient, name in rxn.products:
             products[species_by_label[name]] += coefficient
-        return (rxn.reversible, tuple(sorted(reactants.items())), tuple(sorted(products.items())))
+        return frozenset((tuple(sorted(reactants.items())), tuple(sorted(products.items()))))
 
     merged: list[dict[str, Any]] = []
     for group in collapsed_groups:
@@ -1071,9 +1151,7 @@ def chemkin_reconciliation(session: Session) -> dict[str, Any]:
             first_by_key[key] = rxn
     merged.sort(key=lambda r: r["line"])
 
-    reverse_pairs = sum(
-        1 for (rev, reactants, products) in stored_keys if (rev, products, reactants) in stored_keys
-    ) // 2
+    reverse_pairs = len({row["merged_into_line"] for row in merged if row["cause"] == "written_in_the_opposite_direction"})
     rows_summed = len(lines) - len(normalized)
     records_sharing = len(normalized) - unmatched - len(first_by_key)
     deposited = bool(stored_records)
@@ -1103,7 +1181,7 @@ def chemkin_reconciliation(session: Session) -> dict[str, Any]:
         "multi_arrhenius_records": len(collapsed_groups),
         "lines_not_stored_as_their_own_reaction": len(merged),
         "by_cause": dict(sorted(causes.items())),
-        "reverse_direction_pairs_stored_as_two_reactions": reverse_pairs,
+        "reactions_written_in_both_directions_stored_as_one": reverse_pairs,
         "merged_lines": merged,
     }
 
@@ -1181,7 +1259,7 @@ def _describe(session: Session, record_type: SubmissionRecordType, record) -> di
         return {}
     if record_type is SubmissionRecordType.kinetics:
         return {
-            "reaction": equation(record.reaction_entry.reaction),
+            "reaction": equation(record.reaction_entry),
             "scientific_origin": _v(record.scientific_origin),
             "model_kind": _v(record.model_kind),
             "source": _source_label(record),
@@ -1196,11 +1274,11 @@ def _describe(session: Session, record_type: SubmissionRecordType, record) -> di
             "energy_level_of_theory": _lot_label(session, record.energy_level_of_theory_id),
         }
     if record_type is SubmissionRecordType.transition_state:
-        return {"reaction": equation(record.reaction_entry.reaction), "label": record.label}
+        return {"reaction": equation(record.reaction_entry), "label": record.label}
     if record_type is SubmissionRecordType.transition_state_entry:
         freqs = sorted(f for c in record.calculations for f in _imaginary_frequencies(session, c))
         return {
-            "reaction": equation(record.transition_state.reaction_entry.reaction),
+            "reaction": equation(record.transition_state.reaction_entry),
             "label": record.transition_state.label,
             "imaginary_frequencies_cm1": freqs,
         }
@@ -1212,7 +1290,7 @@ def _describe(session: Session, record_type: SubmissionRecordType, record) -> di
     if record_type is SubmissionRecordType.species_entry:
         return {"species": record.species.smiles, "multiplicity": record.species.multiplicity}
     if record_type is SubmissionRecordType.reaction_entry:
-        return {"reaction": equation(record.reaction)}
+        return {"reaction": equation(record)}
     return {}
 
 
@@ -1239,9 +1317,9 @@ def _kinetics_selection(session: Session, entry: ReactionEntry, rejected_refs: s
     from app.schemas.reads.scientific_kinetics_selection import KineticsSelectionRequest
     from app.services.kinetics_selection.public import run_selection
 
-    body = KineticsSelectionRequest.model_validate(KINETICS_QUESTION)
     work, owned = _selection_session(session)
     try:
+        body = KineticsSelectionRequest.model_validate(_selection_request(work, entry))
         manifest = run_selection(work, reaction_entry_id=entry.id, body=body).manifest
     finally:
         if owned:
@@ -1277,7 +1355,8 @@ def _kinetics_selection(session: Session, entry: ReactionEntry, rejected_refs: s
     )
     candidate_refs = {c["kinetics_ref"] for c in candidates}
     return {
-        "reaction": equation(entry.reaction),
+        "reaction": equation(entry),
+        "reactant_side": list(entry_sides(entry)[0]),
         "kinetics_records": records,
         "outcome": manifest["outcome"],
         "kinetics_rows_for_entry": population.get("kinetics_rows_for_entry"),
@@ -1328,16 +1407,15 @@ def _finding_row(session: Session, finding: StructureEvidenceFinding) -> dict[st
 
 def _same_reaction_entries(session: Session, reaction: ChemReaction) -> list[ReactionEntry]:
     """Entries of every stored reaction with the same participants by InChI key and multiplicity, either SMILES."""
-    reactants = _side_keys(reaction, "reactant")
-    products = _side_keys(reaction, "product")
-    inchi_keys = {key[0] for key in reactants}
+    keys = _reaction_keys(reaction)
+    inchi_keys = {key[0] for side in keys for key in side}
     species_ids = list(session.scalars(select(Species.id).where(Species.inchi_key.in_(inchi_keys))))
     reaction_ids = set(
         session.scalars(select(ReactionParticipant.reaction_id).where(ReactionParticipant.species_id.in_(species_ids)))
     )
     entries = []
     for other in session.scalars(select(ChemReaction).where(ChemReaction.id.in_(reaction_ids))):
-        if (_side_keys(other, "reactant"), _side_keys(other, "product")) == (reactants, products):
+        if _reaction_keys(other) == keys:
             entries += list(other.entries)
     return entries
 
@@ -1389,10 +1467,10 @@ def caught_error(session: Session) -> dict[str, Any]:
         deposits.append(
             {
                 "rejected_kinetics_ref": kinetics.public_ref,
-                "reaction": equation(kinetics.reaction_entry.reaction),
+                "reaction": equation(kinetics.reaction_entry),
                 "deposit_warnings": warnings,
                 "warning_codes": dict(sorted(Counter(w["code"] for w in warnings).items())),
-                "kinetics_question": KINETICS_QUESTION,
+                "kinetics_question": {"reactant_side": "the written reactants of each reaction entry, by species-entry ref", **KINETICS_QUESTION},
                 "selection_by_reaction_entry": sorted(
                     (_kinetics_selection(session, entry, rejected_refs) for entry in entries), key=content_key
                 ),

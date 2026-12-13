@@ -19,6 +19,14 @@ Each directory is a ``build.py`` output. Compared:
   that cannot be recomputed, is a difference. Then the bytes are decoded and each line is masked by the row rule (the
   timestamp keys, string values that look like timestamps, public refs and the bucket name; line order is kept), and
   the artifact and manifest hashes are recomputed over the masked content.
+* ``record_machine_review``, ``record_reproducibility_assessment``: ``context_hash`` covers a context holding public refs
+  and nested timestamps, so it differs between builds; the rows are compared with every nested timestamp masked and
+  ``context_hash`` left out.
+* ``submission_approval_sample_record``: a submission approval draws the records it requires checked with a seed made
+  from the submission's random ref, so two builds draw different records. Per approval, the rows are compared without
+  the drawn record's type, id and ref (the count per reason and who checked them must be equal), and
+  ``approval_sample_records_drawn`` reports how many of the drawn records the two builds share. Nothing else is
+  masked.
 
 ``--without-chemkin-export`` leaves ``chemkin_export/`` out (a regeneration from a restored archive has none; its files
 are checked against the database with ``tckdb_paper_generators.chemkin_export --check`` instead), and says so.
@@ -49,6 +57,13 @@ TIMESTAMP_KEYS = {
     "retrieved_at",
 }
 
+
+#: Drawn by a seed that includes the submission's random ref; compared without the drawn record's identity.
+SAMPLED_TABLE = "submission_approval_sample_record"
+SAMPLED_IDENTITY_KEYS = {"record_id", "record_ref", "record_type"}
+#: Rows with a ``context_hash`` over a context that holds public refs and timestamps (nested, in a JSON column); the
+#: context is compared with those masked, and the hash, which covers them, is left out.
+CONTEXT_HASHED_TABLES = frozenset({"record_machine_review", "record_reproducibility_assessment"})
 
 BUCKET = re.compile(r"s3://[^/\"]+/")
 
@@ -309,6 +324,7 @@ def open_rows(archive: Path):
         mismatched_hashes: list[int] = []
         release_artifacts: list[dict[str, Any]] = []
         release_manifests: list[dict[str, Any]] = []
+        drawn: Counter = Counter()
         for line in tar.extractfile("rows.ndjson"):
             record = json.loads(line)
             if record.get("record_type") != "row":
@@ -325,6 +341,11 @@ def open_rows(archive: Path):
                 if k not in TIMESTAMP_KEYS
                 and not (isinstance(v, str) and TIMESTAMP.match(v))
             }
+            if record["table"] in CONTEXT_HASHED_TABLES:
+                values = mask_json({k: v for k, v in values.items() if k != "context_hash"})
+            if record["table"] == SAMPLED_TABLE:
+                drawn[(values["sample_id"], values["record_type"], values["record_id"])] += 1
+                values = {k: v for k, v in values.items() if k not in SAMPLED_IDENTITY_KEYS and k != "id"}
             if (
                 record["table"] == "deposit_warning"
                 and values.get("content_hash") is not None
@@ -348,12 +369,13 @@ def open_rows(archive: Path):
         rows,
         mismatched_hashes,
         release_problems(release_artifacts, release_manifests),
+        drawn,
     )
 
 
 def compare_archives(one: Path, two: Path) -> dict[str, Any]:
-    ma, ra, bad_a, rel_a = open_rows(one / "tckdb.archive")
-    mb, rb, bad_b, rel_b = open_rows(two / "tckdb.archive")
+    ma, ra, bad_a, rel_a, drawn_a = open_rows(one / "tckdb.archive")
+    mb, rb, bad_b, rel_b, drawn_b = open_rows(two / "tckdb.archive")
     blobs_a = {(b["sha256"], b["bytes"]) for b in ma["blobs"]}
     blobs_b = {(b["sha256"], b["bytes"]) for b in mb["blobs"]}
     tables = sorted(set(ra) | set(rb))
@@ -385,6 +407,13 @@ def compare_archives(one: Path, two: Path) -> dict[str, Any]:
         },
         "release_hashes_not_matching_their_content": {"one": rel_a, "two": rel_b},
         "tables_that_differ": differing,
+        "approval_sample_records_drawn": {
+            "in_build_one": sum(drawn_a.values()),
+            "in_build_two": sum(drawn_b.values()),
+            "same_record_in_both_builds": sum((drawn_a & drawn_b).values()),
+            "explanation": "drawn by a seed made from each submission's random ref; compared per approval by record "
+            "type, reason and checker, not by record",
+        },
     }
 
 

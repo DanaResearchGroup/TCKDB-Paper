@@ -43,7 +43,51 @@ import yaml  # noqa: E402
 
 import image  # noqa: E402
 import source_e2  # noqa: E402
+import source_pdep  # noqa: E402
 from common import Session, adapter_package_paths  # noqa: E402
+
+
+def uploaded_digest(artifact: dict[str, Any]) -> str:
+    """The digest of the file as uploaded: ``original_sha256`` when upload masking changed it, else ``sha256``."""
+    return artifact.get("original_sha256") or artifact["sha256"]
+
+
+def check_artifact_digests(artifacts: list[dict[str, Any]], local: set[str], download) -> dict[str, Any]:
+    """Artifact summaries against the SHA-256 digests of the local files.
+
+    Each artifact's uploaded digest must be that of a local file, and every local file must be found. One artifact is
+    downloaded by its stored digest (``download(stored_sha256) -> bytes``) and the body must hash to it; a Gaussian log is
+    stored masked, so its stored digest differs from the local file's.
+    """
+    uploaded = {uploaded_digest(a) for a in artifacts}
+    stored = sorted({a["sha256"] for a in artifacts})
+    asked = stored[0] if stored else None
+    body = download(asked) if asked else b""
+    matches = hashlib.sha256(body).hexdigest() == asked
+    return {
+        "uploaded_files_found": len(uploaded),
+        "masked_on_upload": len({a["sha256"] for a in artifacts if a.get("masking_rule")}),
+        "stored_digests": len(stored),
+        "downloaded_digest": asked,
+        "downloaded_bytes": len(body),
+        "download_digest_matches_stored": matches,
+        "pass": bool(artifacts) and uploaded <= local and matches,
+        "uploaded_files_not_local": sorted(uploaded - local),
+    }
+
+
+def entry_holding_run_files(by_entry: dict[str, list[dict[str, Any]]], local: set[str]) -> tuple[str | None, list[dict[str, Any]]]:
+    """The entry (``by_entry``: its ref to its output-log artifacts) with the most logs that are local files, and those logs.
+
+    Several runs can deposit a transition state for one reaction, so the first entry is not necessarily this run's.
+    Returns ``(None, [])`` when no entry holds a local file.
+    """
+    best: tuple[str | None, list[dict[str, Any]]] = (None, [])
+    for ref, logs in sorted(by_entry.items()):
+        mine = [a for a in logs if uploaded_digest(a) in local]
+        if len(mine) > len(best[1]):
+            best = (ref, mine)
+    return best
 
 
 def check_e2(client, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -64,23 +108,21 @@ def check_e2(client, cfg: dict[str, Any]) -> dict[str, Any]:
     entry = species[0]["entries"][0]
 
     artifacts = client.search_artifacts(species_entry_ref=entry["species_entry_ref"], artifact_kind="output_log", limit=200)
-    mine = [r for r in artifacts["records"] if r["artifact"]["sha256"] in source_digests]
-    digests = sorted({r["artifact"]["sha256"] for r in mine})
+    mine = [r for r in artifacts["records"] if uploaded_digest(r["artifact"]) in source_digests]
     found_calcs = len({r["calculation"]["calculation_ref"] for r in mine})
-    asked = digests[0] if digests else None
-    body = client.download_artifact(asked) if asked else b""
-    recomputed = hashlib.sha256(body).hexdigest()
+    digests = check_artifact_digests([r["artifact"] for r in mine], source_digests, client.download_artifact)
     return {
         "sample": "n-butane (CCCC), species entry " + entry["species_entry_ref"],
         "calculations_expected": expected_calcs,
         "calculations_with_a_source_output_log": found_calcs,
-        "output_log_digests_found": len(digests),
+        "output_log_digests_found": digests["uploaded_files_found"],
         "output_log_digests_expected": len(source_digests),
+        "output_logs_stored_masked": digests["masked_on_upload"],
         "output_logs_of_the_entry_from_other_sources": len(artifacts["records"]) - len(mine),
-        "downloaded_digest": asked,
-        "downloaded_bytes": len(body),
-        "download_digest_matches_request": recomputed == asked,
-        "pass": found_calcs == expected_calcs and set(digests) == source_digests and recomputed == asked,
+        "downloaded_digest": digests["downloaded_digest"],
+        "downloaded_bytes": digests["downloaded_bytes"],
+        "download_digest_matches_stored": digests["download_digest_matches_stored"],
+        "pass": found_calcs == expected_calcs and digests["uploaded_files_found"] == len(source_digests) and digests["pass"],
     }
 
 
@@ -97,7 +139,8 @@ def check_chemkin(client, cfg: dict[str, Any]) -> dict[str, Any]:
     entry = mechanism.thermo[name]
     smiles = resolved[name].smiles
 
-    records = client.search_thermo(smiles=smiles, multiplicity=resolved[name].multiplicity, limit=5)["records"]
+    found = client.search_thermo(smiles=smiles, multiplicity=resolved[name].multiplicity, limit=5, include_reference=True)
+    records = [*found["records"], *found.get("reference_records", [])]
     nasa = records[0]["thermo"]["nasa"]
     # Low block -> a1..a7, high block -> b1..b7 (see tckdb_chemkin.payloads._nasa_payload).
     same = (
@@ -110,6 +153,7 @@ def check_chemkin(client, cfg: dict[str, Any]) -> dict[str, Any]:
     return {
         "sample": f"{name} ({smiles})",
         "thermo_records_found": len(records),
+        "thermo_records_in_the_reference_tier": len(found.get("reference_records", [])),
         "nasa7_equals_chemkin_file": same,
         "pass": bool(records) and same,
     }
@@ -121,45 +165,47 @@ def check_arc(client, cfg: dict[str, Any]) -> dict[str, Any]:
     source_digests = {
         hashlib.sha256(p.read_bytes()).hexdigest() for p in (run_dir / "calcs" / "TSs").rglob("*") if p.is_file()
     }
+    found = client.search_kinetics(reactants=["C", "[OH]"], products=["[CH3]", "O"], include_reference=True)
     kinetics = [
-        r for r in client.search_kinetics(reactants=["C", "[OH]"], products=["[CH3]", "O"])["records"]
+        r for r in [*found["records"], *found.get("reference_records", [])]
         if sorted(p["smiles"] for p in r["reaction"]["reactants"]) == ["C", "[OH]"]
         and r["kinetics"]["scientific_origin"] == "computed"
     ]
     reaction_ref = kinetics[0]["reaction"]["reaction_ref"]
-    states = client.search_transition_states(reaction_ref=reaction_ref)["records"]
-    entry_ref = states[0]["transition_state_entry"]["transition_state_entry_ref"]
-    artifacts = client.search_artifacts(transition_state_entry_ref=entry_ref, artifact_kind="output_log", limit=200)
-    digests = sorted({r["artifact"]["sha256"] if "artifact" in r else r["sha256"] for r in artifacts["records"]})
-    asked = digests[0] if digests else None
-    body = client.download_artifact(asked) if asked else b""
+    states = client.search_transition_states(reaction_ref=reaction_ref, limit=200)["records"]
+    by_entry: dict[str, list[dict[str, Any]]] = {}
+    for state in states:
+        ref = state["transition_state_entry"]["transition_state_entry_ref"]
+        found_logs = client.search_artifacts(transition_state_entry_ref=ref, artifact_kind="output_log", limit=200)
+        by_entry[ref] = [r["artifact"] if "artifact" in r else r for r in found_logs["records"]]
+    entry_ref, summaries = entry_holding_run_files(by_entry, source_digests)
+    digests = check_artifact_digests(summaries, source_digests, client.download_artifact)
     return {
         "sample": f"{run}: C + [OH] <=> [CH3] + O, transition state entry {entry_ref}",
         "kinetics_records_found": len(kinetics),
-        "transition_state_output_logs_found": len(digests),
-        "output_logs_that_are_run_files": sum(1 for d in digests if d in source_digests),
-        "downloaded_digest_matches_request": hashlib.sha256(body).hexdigest() == asked,
-        "pass": bool(kinetics) and bool(digests) and set(digests) <= source_digests
-        and hashlib.sha256(body).hexdigest() == asked,
+        "kinetics_records_in_the_reference_tier": len(found.get("reference_records", [])),
+        "transition_state_entries_of_the_reaction": len(by_entry),
+        "output_logs_of_the_entry": len(by_entry.get(entry_ref, [])),
+        "output_logs_that_are_run_files": len(summaries),
+        "output_logs_stored_masked": digests["masked_on_upload"],
+        "downloaded_digest_matches_stored": digests["download_digest_matches_stored"],
+        "pass": entry_ref is not None and digests["pass"],
     }
 
 
 def check_pdep(client, cfg: dict[str, Any]) -> dict[str, Any]:
     # The request and the expected k are built in the pinned image, by TCKDB's own ingester and evaluator.
-    root = Path(cfg["arkane_dir"]).expanduser().resolve()
-    built = json.loads(
-        image.run(
-            ["python", "-m", "snapshot.pdep_payload", "/arkane"], {},
-            mounts={root: "/arkane"}, adapters=image.context["adapters"],
-        ).stdout
-    )
+    argv, mounts = source_pdep.payload_command(cfg)
+    built = json.loads(image.run(argv, {}, mounts=mounts, adapters=image.context["adapters"]).stdout)
     payload, expected = built["payload"], built["chebyshev_k_at_readback_point"]
     temperature, pressure = 1000.0, 1.0
-    network = client.search_networks(has_chebyshev=True, limit=50)["records"]
+    network = client.search_networks(has_chebyshev=True, limit=50, include_reference=True)
+    network = [*network["records"], *network.get("reference_records", [])]
     mine = [r for r in network if r["network"]["name"] == payload["name"]]
     ref = mine[0]["network"]["network_ref"]
     doi = (mine[0].get("literature") or {}).get("doi")
-    stored = client.search_network_kinetics(network_ref=ref, limit=200)["records"]
+    stored_page = client.search_network_kinetics(network_ref=ref, limit=200, include_reference=True)
+    stored = [*stored_page["records"], *stored_page.get("reference_records", [])]
     found = sorted(
         client.evaluate_network_kinetics(
             r["network_kinetics"]["network_kinetics_ref"], temperature_k=temperature, pressure_bar=pressure
@@ -173,6 +219,7 @@ def check_pdep(client, cfg: dict[str, Any]) -> dict[str, Any]:
         "networks_found": len(mine),
         "chebyshev_fits_expected": len(expected),
         "chebyshev_fits_found": len(found),
+        "chebyshev_fits_in_the_reference_tier": len(stored_page.get("reference_records", [])),
         "k_at_1000_K_1_bar_equal_to_the_arkane_fits": agree,
         "literature_doi": doi,
         "pass": len(mine) == 1 and agree and (doi or "").lower() == cited.lower(),
