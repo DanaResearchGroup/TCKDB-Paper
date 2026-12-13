@@ -4,10 +4,14 @@ A curator account is created with the operator CLI (no public route grants the r
 it then:
 
 1. approves every pending submission (``POST /submissions/{id}/approve``) except the ones held for a record-level
-   review;
+   review. When the server asks for the records to be checked first, every record is marked checked
+   (``POST /record-reviews/{record_type}/{record_id}/check``) and the approval is made again. Only records backed by
+   calculations with output logs are approved: the others are listed as skipped, and a submission with nothing
+   approvable stays pending and is listed;
 2. reviews the caught-error run record by record (``caught_error`` in the sources file): a structure-evidence finding on
    its transition state (``POST /curation/structure-evidence-findings``), its transition state, kinetics and transition-state
-   calculations rejected and every other record approved (``PATCH /record-reviews/{record_type}/{record_id}``);
+   calculations rejected, then every record the submission's approval plan still lists approved, sources first
+   (``PATCH /record-reviews/{record_type}/{record_id}``);
 3. cuts one dataset release (``release`` in the sources file): a curation policy, a draft, its selections, and the
    publication. A deposit the release ships without a rights basis is attested by the curator with ``source_terms`` when
    it came from a source whose terms the sources file names, and stops the build otherwise;
@@ -24,6 +28,7 @@ from __future__ import annotations
 
 import re
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -91,37 +96,89 @@ def _pending(curator: Curator) -> list[dict[str, Any]]:
         offset += len(page)
 
 
+NO_APPROVABLE = "submission_has_no_approvable_record"
+REVIEW_INCOMPLETE = "submission_review_incomplete"
+CHECK_NOTE = "Checked by the paper build script as a demonstration. This is not an independent review."
+
+
+def _approve(curator: Curator, submission_id: int, summary: str) -> httpx.Response:
+    return curator.call("POST", f"/submissions/{submission_id}/approve", json={"summary": summary})
+
+
+def mark_submission_checked(curator: Curator, submission_id: int) -> int:
+    """Mark every reviewable record of the submission checked (an artifact takes no check); return how many."""
+    checked = 0
+    for row in sorted(_submission_reviews(curator, submission_id), key=lambda r: (r["record_type"], r["record_id"])):
+        if row["record_type"] == "artifact":
+            continue
+        curator.ok("POST", f"/record-reviews/{row['record_type']}/{row['record_id']}/check", json={"note": CHECK_NOTE})
+        checked += 1
+    return checked
+
+
 def approve_all(
     curator: Curator, report: Report, hold: frozenset[str] = frozenset(), summary: str = APPROVAL_SUMMARY
 ) -> dict[str, Any]:
-    """Approve every pending submission except those in ``hold``; raise if an approval fails or another stays pending."""
-    approved = 0
+    """Approve every pending submission except those in ``hold``.
+
+    The server asks for the records of a submission to be checked before it approves; when it does (409
+    ``submission_review_incomplete``) every reviewable record is marked checked and the approval is made again. A
+    submission with nothing the server can approve (409 ``submission_has_no_approvable_record``) is left pending and
+    listed; any other refusal stops the build.
+    """
+    approved = approved_records = checked = kept = 0
+    skipped: list[dict[str, Any]] = []
+    nothing: list[str] = []
     failed: list[dict[str, Any]] = []
     for row in sorted(_pending(curator), key=lambda r: r["id"]):
-        if row.get("public_ref") in hold:
+        ref = row.get("public_ref")
+        if ref in hold:
             continue
-        response = curator.call("POST", f"/submissions/{row['id']}/approve", json={"summary": summary})
+        response = _approve(curator, row["id"], summary)
+        if response.status_code == 409 and REVIEW_INCOMPLETE in response.text:
+            checked += mark_submission_checked(curator, row["id"])
+            response = _approve(curator, row["id"], summary)
         if response.status_code == 200:
+            body = response.json()
             approved += 1
+            approved_records += body.get("approved_record_count") or 0
+            kept += len(body.get("superseded_records_kept") or [])
+            skipped += [
+                {"record_type": s.get("record_type"), "reason": s.get("reason")} for s in body.get("skipped_records") or []
+            ]
             continue
-        failed.append({"submission_ref": row.get("public_ref"), "status": response.status_code, "body": response.text[:300]})
+        if response.status_code == 409 and NO_APPROVABLE in response.text:
+            nothing.append(ref)
+            code = NO_APPROVABLE
+        else:
+            failed.append({"submission_ref": ref, "status": response.status_code, "body": response.text[:300]})
+            code = "submission_approve_" + str(response.status_code)
         report.refusals.append(
-            {
-                "source": "curation",
-                "where": f"approve {row.get('public_ref')}",
-                "code": "submission_approve_" + str(response.status_code),
-                "status": response.status_code,
-                "message": response.text[:300],
-            }
+            {"source": "curation", "where": f"approve {ref}", "code": code, "status": response.status_code,
+             "message": response.text[:300]}
         )
     still_pending = sorted(r.get("public_ref") for r in _pending(curator) if r.get("public_ref") not in hold)
-    if failed or still_pending:
+    if failed or set(still_pending) - set(nothing):
         raise RuntimeError(
             f"approval incomplete: {approved} approved, {len(failed)} approval(s) failed, "
             f"{len(still_pending)} submission(s) still pending; first failure: {failed[:1]}"
         )
-    return {"approved_submissions": approved, "held_for_record_review": sorted(hold), "failed": failed,
-            "pending_after": 0, "summary_written": summary}
+    return {
+        "approved_submissions": approved,
+        "approved_record_count": approved_records,
+        "records_checked": checked,
+        "skipped_records": {
+            "count": len(skipped),
+            "by_reason": dict(sorted(Counter(s["reason"] for s in skipped).items())),
+            "by_record_type": dict(sorted(Counter(str(getattr(s["record_type"], "value", s["record_type"])) for s in skipped).items())),
+        },
+        "superseded_records_kept": kept,
+        "nothing_approvable": {"count": len(nothing), "submission_refs": sorted(nothing)},
+        "held_for_record_review": sorted(hold),
+        "failed": failed,
+        "pending_after": len(still_pending),
+        "summary_written": summary,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -165,6 +222,27 @@ def _set_review(curator: Curator, row: dict[str, Any], status: str, note: str) -
     return {"record_type": row["record_type"], "record_ref": body.get("record_public_ref"), "status": body["status"]}
 
 
+def approve_in_plan_order(curator: Curator, submission_id: int, rows: list[dict[str, Any]], note: str) -> dict[str, Any]:
+    """Approve record by record the records the submission's approval plan lists, in its order (sources first).
+
+    ``rows`` are the submission's review rows. The plan is read after any rejection, so a record resting on a rejected
+    one is not in it; each record the plan leaves out is returned with its reason.
+    """
+    plan = curator.ok("GET", f"/submissions/{submission_id}/approval-plan")
+    by_ref = {row.get("record_public_ref"): row for row in rows}
+    approved = []
+    for entry in plan["would_approve"]:
+        row = by_ref.get(entry["record_ref"])
+        if row is None:
+            raise RuntimeError(f"curation: the approval plan lists {entry['record_ref']}, which has no review row")
+        approved.append(_set_review(curator, row, "approved", note))
+    left = [
+        {"record_type": str(getattr(w["record_type"], "value", w["record_type"])), "record_ref": w.get("record_ref"), "reason": w["reason"]}
+        for w in plan.get("would_refuse") or []
+    ]
+    return {"approved": approved, "left_unapproved": left}
+
+
 def review_caught_error(curator: Curator, report: Report, cfg: dict[str, Any]) -> dict[str, Any]:
     """Record a finding on the run's transition state, reject its transition state and kinetics, approve the rest."""
     response = arc_response(report, cfg["run"])
@@ -186,11 +264,9 @@ def review_caught_error(curator: Curator, report: Report, cfg: dict[str, Any]) -
     note_reject = f"{cfg['reject_note']} Finding {finding['finding_ref']}. {DEMONSTRATION}"
     note_approve = f"{cfg['approve_note']} {DEMONSTRATION}"
     rejected: list[dict[str, Any]] = []
-    approved: list[dict[str, Any]] = []
-    for row in sorted(_submission_reviews(curator, response["submission_id"]), key=lambda r: (r["record_type"], r["record_id"])):
+    rows = [r for r in _submission_reviews(curator, response["submission_id"]) if r["record_type"] != "artifact"]
+    for row in sorted(rows, key=lambda r: (r["record_type"], r["record_id"])):
         kind = row["record_type"]
-        if kind == "artifact":
-            continue
         reject = (
             kind in ("transition_state", "transition_state_entry")
             or (kind == "kinetics" and row["record_id"] in response["kinetics_ids"])
@@ -198,8 +274,8 @@ def review_caught_error(curator: Curator, report: Report, cfg: dict[str, Any]) -
         )
         if reject:
             rejected.append(_set_review(curator, row, "rejected", note_reject))
-        elif row["status"] != "approved":
-            approved.append(_set_review(curator, row, "approved", note_approve))
+    placed = approve_in_plan_order(curator, response["submission_id"], rows, note_approve)
+    approved = placed["approved"]
     if not any(r["record_type"] == "kinetics" for r in rejected) or not any(
         r["record_type"] == "transition_state_entry" for r in rejected
     ):
@@ -212,6 +288,7 @@ def review_caught_error(curator: Curator, report: Report, cfg: dict[str, Any]) -
         "finding": finding,
         "rejected": rejected,
         "approved": approved,
+        "left_unapproved": placed["left_unapproved"],
     }
 
 

@@ -39,3 +39,130 @@ def test_the_artifact_count_reads_every_page(curation):
     assert curation._artifact_count(curator, "calc_x") == 203
     assert [c.get("cursor") for c in curator.calls] == [None, "200"]
     assert all(c["calculation_ref"] == "calc_x" for c in curator.calls)
+
+
+# --------------------------------------------------------------------------
+# approval under the checked-records rule
+# --------------------------------------------------------------------------
+
+
+class _Response:
+    def __init__(self, status_code: int, body=None, text: str = "") -> None:
+        self.status_code, self._body = status_code, body
+        self.text = text or (str(body) if body is not None else "")
+        self.content = b"x"
+
+    def json(self):
+        return self._body
+
+
+class _Server:
+    """Answers the routes ``approve_all`` and the plan-ordered approval use, and records every call."""
+
+    def __init__(self, *, pending, approve, reviews=None, plan=None) -> None:
+        self.pending, self.approve_answers, self.reviews, self.plan = list(pending), approve, reviews or {}, plan
+        self.calls: list[tuple[str, str]] = []
+
+    def _record(self, method, path):
+        self.calls.append((method, path))
+
+    def ok(self, method, path, params=None, json=None, **_):
+        self._record(method, path)
+        if path == "/submissions/for-review":
+            rows, self.pending_served = (self.pending, True) if not (params or {}).get("offset") else ([], True)
+            return rows
+        if path == "/record-reviews" and method == "GET":
+            return self.reviews.get(params["submission_id"], []) if not params.get("skip") else []
+        if path.endswith("/check"):
+            return {"checked_by": 1}
+        if path.endswith("/approval-plan"):
+            return self.plan
+        if method == "PATCH":
+            return {"status": json["status"], "record_public_ref": path.rsplit("/", 1)[-1]}
+        raise AssertionError((method, path))
+
+    def call(self, method, path, **_):
+        self._record(method, path)
+        if path.endswith("/approve"):
+            sid = int(path.split("/")[2])
+            response = self.approve_answers[sid].pop(0)
+            if response.status_code == 200:
+                self.pending = [r for r in self.pending if r["id"] != sid]
+            return response
+        raise AssertionError((method, path))
+
+
+def _report(curation):
+    import common
+
+    return common.Report()
+
+
+def test_approve_all_checks_the_records_when_the_server_asks_then_approves(curation):
+    incomplete = _Response(409, text="submission_review_incomplete: 2 records are unchecked")
+    done = _Response(200, {"approved_record_count": 2, "skipped_records": [], "superseded_records_kept": []})
+    reviews = {1: [
+        {"record_type": "species_entry", "record_id": 11},
+        {"record_type": "artifact", "record_id": 12},
+        {"record_type": "calculation", "record_id": 13},
+    ]}
+    server = _Server(pending=[{"id": 1, "public_ref": "sub_a"}], approve={1: [incomplete, done]}, reviews=reviews)
+
+    outcome = curation.approve_all(server, _report(curation))
+
+    posts = [c for c in server.calls if c[0] == "POST"]
+    assert posts == [
+        ("POST", "/submissions/1/approve"),
+        ("POST", "/record-reviews/calculation/13/check"),
+        ("POST", "/record-reviews/species_entry/11/check"),
+        ("POST", "/submissions/1/approve"),
+    ]
+    assert outcome["approved_submissions"] == 1 and outcome["approved_record_count"] == 2
+    assert outcome["records_checked"] == 2 and outcome["pending_after"] == 0
+
+
+def test_a_submission_with_nothing_approvable_is_listed_and_does_not_stop_the_build(curation):
+    nothing = _Response(409, text="submission_has_no_approvable_record: nothing this submission links can be approved")
+    done = _Response(200, {"approved_record_count": 1, "skipped_records": [
+        {"record_type": "thermo", "record_ref": "thm_x", "reason": "evidence_basis_not_approvable"}], "superseded_records_kept": []})
+    server = _Server(
+        pending=[{"id": 1, "public_ref": "sub_a"}, {"id": 2, "public_ref": "sub_b"}], approve={1: [nothing], 2: [done]}
+    )
+
+    report = _report(curation)
+    outcome = curation.approve_all(server, report)
+
+    assert outcome["approved_submissions"] == 1
+    assert outcome["nothing_approvable"] == {"count": 1, "submission_refs": ["sub_a"]}
+    assert outcome["pending_after"] == 1
+    assert outcome["skipped_records"]["by_reason"] == {"evidence_basis_not_approvable": 1}
+    assert [r["code"] for r in report.refusals] == ["submission_has_no_approvable_record"]
+
+
+def test_any_other_refusal_of_an_approval_still_stops_the_build(curation):
+    blocked = _Response(409, text="submission_approval_blocked: a linked record cannot move to approved")
+    server = _Server(pending=[{"id": 1, "public_ref": "sub_a"}], approve={1: [blocked]})
+    with pytest.raises(RuntimeError, match="approval incomplete"):
+        curation.approve_all(server, _report(curation))
+
+
+def test_records_are_approved_one_by_one_in_the_order_the_plan_gives(curation):
+    plan = {"would_approve": [
+        {"record_type": "calculation", "record_ref": "calc_a"},
+        {"record_type": "thermo", "record_ref": "thm_b"},
+        {"record_type": "kinetics", "record_ref": "kin_c"},
+    ], "would_refuse": []}
+    rows = [
+        {"record_type": "kinetics", "record_id": 3, "record_public_ref": "kin_c", "status": "not_reviewed"},
+        {"record_type": "calculation", "record_id": 1, "record_public_ref": "calc_a", "status": "not_reviewed"},
+        {"record_type": "thermo", "record_id": 2, "record_public_ref": "thm_b", "status": "not_reviewed"},
+        {"record_type": "calculation", "record_id": 9, "record_public_ref": "calc_z", "status": "rejected"},
+    ]
+    server = _Server(pending=[], approve={}, plan=plan)
+
+    done = curation.approve_in_plan_order(server, 7, rows, "ok")
+
+    patches = [c[1] for c in server.calls if c[0] == "PATCH"]
+    assert patches == ["/record-reviews/calculation/1", "/record-reviews/thermo/2", "/record-reviews/kinetics/3"]
+    assert [d["record_type"] for d in done["approved"]] == ["calculation", "thermo", "kinetics"]
+    assert done["left_unapproved"] == []
