@@ -215,14 +215,27 @@ def _submission_reviews(curator: Curator, submission_id: int) -> list[dict[str, 
     return rows
 
 
-def _set_review(curator: Curator, row: dict[str, Any], status: str, note: str) -> dict[str, Any]:
-    body = curator.ok(
+IDENTITY_REJECTED = "identity_record_rejected"
+
+
+def _patch_review(curator: Curator, row: dict[str, Any], status: str, note: str) -> httpx.Response:
+    return curator.call(
         "PATCH", f"/record-reviews/{row['record_type']}/{row['record_id']}", json={"status": status, "note": note}
     )
+
+
+def _review_result(row: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
     return {
         "record_type": row["record_type"], "record_id": row["record_id"],
         "record_ref": body.get("record_public_ref"), "status": body["status"],
     }
+
+
+def _set_review(curator: Curator, row: dict[str, Any], status: str, note: str) -> dict[str, Any]:
+    response = _patch_review(curator, row, status, note)
+    if response.status_code >= 300:
+        raise RuntimeError(f"PATCH /record-reviews/{row['record_type']}/{row['record_id']} -> {response.status_code}: {response.text[:500]}")
+    return _review_result(row, response.json())
 
 
 def _plan_rows(plan_entries: list[dict[str, Any]], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -267,21 +280,36 @@ def approve_in_plan_order(curator: Curator, submission_id: int, rows: list[dict[
 
     ``rows`` are the submission's review rows. The plan is read after any rejection, so a record resting on a rejected
     one is not in it; each record the plan leaves out is returned with its reason, and one the curator already rejected
-    (``rows`` read after the rejections) is listed and not approved. The rows are read again afterwards: every row
-    patched must now be approved, and no other row may have changed.
+    (``rows`` read after the rejections) is listed and not approved. A record the server refuses because the identity
+    record it rests on is rejected (409 ``identity_record_rejected``) is left as it was and listed with that reason; any
+    other refusal stops the build. The rows are read again afterwards: every row patched must now be approved, and no
+    other row may have changed.
     """
     plan = curator.ok("GET", f"/submissions/{submission_id}/approval-plan")
     approved = []
+    refused = []
     already_rejected = []
     for entry, row in zip(plan["would_approve"], _plan_rows(plan["would_approve"], rows)):
         if row.get("status") == "rejected":
             already_rejected.append({"record_type": row["record_type"], "record_ref": entry["record_ref"]})
             continue
-        approved.append(_set_review(curator, row, "approved", note))
+        response = _patch_review(curator, row, "approved", note)
+        if response.status_code == 409 and IDENTITY_REJECTED in response.text:
+            refused.append(
+                {"record_type": row["record_type"], "record_id": row["record_id"], "record_ref": entry.get("record_ref"),
+                 "reason": IDENTITY_REJECTED}
+            )
+        elif response.status_code >= 300:
+            raise RuntimeError(
+                f"PATCH /record-reviews/{row['record_type']}/{row['record_id']} -> {response.status_code}: {response.text[:500]}"
+            )
+        else:
+            approved.append(_review_result(row, response.json()))
     left = [
         {"record_type": str(getattr(w["record_type"], "value", w["record_type"])), "record_ref": w.get("record_ref"), "reason": w["reason"]}
         for w in plan.get("would_refuse") or []
     ]
+    left += [{k: r[k] for k in ("record_type", "record_ref", "reason")} for r in refused]
     before = {(r["record_type"], r["record_id"]): r.get("status") for r in rows}
     after = {
         (r["record_type"], r["record_id"]): r.get("status")
@@ -294,6 +322,8 @@ def approve_in_plan_order(curator: Curator, submission_id: int, rows: list[dict[
             f"curation: {len(approved)} approval(s) made, {len(patched)} distinct row(s) patched, "
             f"{len(changed)} row(s) changed status"
         )
+    if len(approved) + len(refused) + len(already_rejected) != len(plan["would_approve"]):
+        raise RuntimeError("curation: an entry of the approval plan was neither approved, refused nor already rejected")
     return {"approved": approved, "left_unapproved": left, "already_rejected": already_rejected}
 
 

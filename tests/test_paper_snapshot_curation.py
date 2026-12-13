@@ -59,9 +59,9 @@ class _Response:
 class _Server:
     """Answers the routes ``approve_all`` and the plan-ordered approval use, and records every call."""
 
-    def __init__(self, *, pending, approve, reviews=None, plan=None, rows=None, patch_changes_row=True) -> None:
+    def __init__(self, *, pending, approve, reviews=None, plan=None, rows=None, patch_changes_row=True, refuse=()) -> None:
         self.pending, self.approve_answers, self.reviews, self.plan = list(pending), approve, reviews or {}, plan
-        self.rows, self.patch_changes_row = rows, patch_changes_row
+        self.rows, self.patch_changes_row, self.refuse = rows, patch_changes_row, set(refuse)
         self.calls: list[tuple[str, str]] = []
 
     def _record(self, method, path):
@@ -80,17 +80,19 @@ class _Server:
             return {"checked_by": 1}
         if path.endswith("/approval-plan"):
             return self.plan
+        raise AssertionError((method, path))
+
+    def call(self, method, path, json=None, **_):
+        self._record(method, path)
         if method == "PATCH":
+            _, _, kind, rid = path.split("/")
+            if (kind, int(rid)) in self.refuse:
+                return _Response(409, text='{"code":"identity_record_rejected","detail":"identity_record_rejected: rests on a rejected record"}')
             if self.rows is not None and self.patch_changes_row:
-                _, _, kind, rid = path.split("/")
                 for row in self.rows:
                     if row["record_type"] == kind and row["record_id"] == int(rid):
                         row["status"] = json["status"]
-            return {"status": json["status"], "record_public_ref": path.rsplit("/", 1)[-1]}
-        raise AssertionError((method, path))
-
-    def call(self, method, path, **_):
-        self._record(method, path)
+            return _Response(200, {"status": json["status"], "record_public_ref": path.rsplit("/", 1)[-1]})
         if path.endswith("/approve"):
             sid = int(path.split("/")[2])
             response = self.approve_answers[sid].pop(0)
@@ -229,4 +231,28 @@ def test_a_patch_that_changes_no_row_stops_the_build(curation):
     plan, rows = _aec_case()
     server = _Server(pending=[], approve={}, plan=plan, rows=rows, patch_changes_row=False)
     with pytest.raises(RuntimeError, match="row\\(s\\) changed status"):
+        curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
+
+
+def test_a_record_resting_on_a_rejected_identity_is_left_unapproved_and_listed(curation):
+    plan, rows = _aec_case()
+    server = _Server(pending=[], approve={}, plan=plan, rows=rows, refuse={("applied_energy_correction", 144)})
+
+    done = curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
+
+    assert len(done["approved"]) == 5
+    assert done["left_unapproved"] == [
+        {"record_type": "applied_energy_correction", "record_ref": None, "reason": "identity_record_rejected"}
+    ]
+    assert {r["record_id"]: r["status"] for r in server.rows if r["record_type"] == "applied_energy_correction"}[144] == "not_reviewed"
+
+
+def test_any_other_refusal_of_a_record_approval_stops_the_build(curation):
+    plan, rows = _aec_case()
+    server = _Server(pending=[], approve={}, plan=plan, rows=rows)
+    server.call_original = server.call
+    server.call = lambda method, path, **kw: (
+        _Response(409, text="submission_approval_blocked") if method == "PATCH" and path.endswith("/142") else server.call_original(method, path, **kw)
+    )
+    with pytest.raises(RuntimeError, match="409"):
         curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
