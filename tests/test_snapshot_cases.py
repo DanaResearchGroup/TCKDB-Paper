@@ -485,7 +485,13 @@ def test_network_reports_the_output_logs_stored_on_the_calculations_of_its_submi
 
     network = make_network(db_session, name="N2H3")
     entry = make_species_entry(db_session, species=make_species(db_session, smiles="[NH]N", multiplicity=2))
-    calcs = [make_calculation(db_session, species_entry_id=entry.id, type=CalculationType.freq) for _ in range(2)]
+    from tests.services.scientific_read._factories import make_software_release
+
+    molpro = make_software_release(db_session, name="molpro", version="2022.3")
+    calcs = [
+        make_calculation(db_session, species_entry_id=entry.id, type=CalculationType.freq, software_release_id=molpro.id)
+        for _ in range(2)
+    ]
     other = make_calculation(db_session, species_entry_id=entry.id, type=CalculationType.sp)  # another deposit's
     masked = attach_artifact(db_session, calculation=calcs[0], sha256="a" * 64, filename="freq.out")
     masked.original_sha256, masked.masking_rule, masked.masking_rule_version = "b" * 64, ArtifactMaskingRule.gaussian_timing, 1
@@ -500,3 +506,6 @@ def test_network_reports_the_output_logs_stored_on_the_calculations_of_its_submi
 
     row = next(n for n in snapshot_cases.network_n2h3(db_session)["networks"] if n["name"] == "N2H3")
     assert row["output_logs"] == {"files": 2, "distinct_files": 2, "stored_masked": 1, "calculations_with_a_log": 2}
+    assert row["software_cited"] == [
+        {"software": "molpro", "version": "2022.3", "calculation_type": "freq", "calculations": 2}
+    ]

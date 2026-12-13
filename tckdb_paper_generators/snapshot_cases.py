@@ -876,19 +876,24 @@ def _evaluate(session: Session, nk: NetworkKinetics) -> dict[str, Any]:
     }
 
 
+def _network_calculations(network: Network):
+    """The calculations the network's own submission deposited."""
+    submissions = select(SubmissionRecordLink.submission_id).where(
+        SubmissionRecordLink.record_type == SubmissionRecordType.network, SubmissionRecordLink.record_id == network.id
+    )
+    return select(SubmissionRecordLink.record_id).where(
+        SubmissionRecordLink.record_type == SubmissionRecordType.calculation,
+        SubmissionRecordLink.submission_id.in_(submissions),
+    )
+
+
 def _network_output_logs(session: Session, network: Network) -> dict[str, int]:
     """Output logs stored on the calculations the network's own submission deposited (other sources' logs on the same
     species are not counted)."""
     from app.db.models.calculation import CalculationArtifact
     from app.db.models.common import ArtifactKind
 
-    submissions = select(SubmissionRecordLink.submission_id).where(
-        SubmissionRecordLink.record_type == SubmissionRecordType.network, SubmissionRecordLink.record_id == network.id
-    )
-    calculations = select(SubmissionRecordLink.record_id).where(
-        SubmissionRecordLink.record_type == SubmissionRecordType.calculation,
-        SubmissionRecordLink.submission_id.in_(submissions),
-    )
+    calculations = _network_calculations(network)
     rows = list(
         session.execute(
             select(CalculationArtifact.calculation_id, CalculationArtifact.sha256, CalculationArtifact.masking_rule).where(
@@ -902,6 +907,23 @@ def _network_output_logs(session: Session, network: Network) -> dict[str, int]:
         "stored_masked": sum(1 for _, _, rule in rows if rule is not None),
         "calculations_with_a_log": len({calc for calc, _, _ in rows}),
     }
+
+
+def _network_software(session: Session, network: Network) -> list[dict[str, Any]]:
+    """The program and version each calculation of the network's submission cites, counted by calculation type."""
+    from app.db.models.software import Software, SoftwareRelease
+
+    rows = session.execute(
+        select(Software.name, SoftwareRelease.version, Calculation.type)
+        .join(SoftwareRelease, SoftwareRelease.software_id == Software.id)
+        .join(Calculation, Calculation.software_release_id == SoftwareRelease.id)
+        .where(Calculation.id.in_(_network_calculations(network)))
+    )
+    counts = Counter((name, version, _v(kind)) for name, version, kind in rows)
+    return [
+        {"software": name, "version": version, "calculation_type": kind, "calculations": count}
+        for (name, version, kind), count in sorted(counts.items(), key=lambda item: tuple(str(x) for x in item[0]))
+    ]
 
 
 def network_n2h3(session: Session) -> dict[str, Any]:
@@ -946,6 +968,7 @@ def network_n2h3(session: Session) -> dict[str, Any]:
                 "kinetics_forms_by_model_kind": dict(sorted(forms.items())),
                 "solves": len(network.solves),
                 "output_logs": _network_output_logs(session, network),
+                "software_cited": _network_software(session, network),
                 "nh3n_to_n2h3": sorted(target, key=content_key),
             }
         )

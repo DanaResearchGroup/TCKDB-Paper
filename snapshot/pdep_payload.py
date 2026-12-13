@@ -126,6 +126,46 @@ def output_log_counts(payload: dict[str, Any]) -> dict[str, int]:
     return {"output_log_attachments": len(attached), "distinct_output_log_files": len({a["sha256"] for a in attached})}
 
 
+def single_point_energy_agreement(payload: dict[str, Any]) -> dict[str, Any]:
+    """Compare each single-point energy the payload states, wherever it sits, with the one TCKDB's parser reads from the
+    attached log."""
+    import base64
+
+    from app.services.sp_energy_reconciliation import SP_ENERGY_ABS_TOL_HARTREE, parse_sp_energy_from_log
+
+    differences: dict[str, float] = {}
+    unread: list[str] = []
+
+    def visit(node: Any) -> None:
+        if isinstance(node, dict):
+            stated = node.get("sp_electronic_energy_hartree")
+            logs = [a for a in node.get("artifacts", []) if isinstance(a, dict) and a.get("kind") == "output_log"]
+            if stated is not None and logs:
+                text = base64.b64decode(logs[0]["content_base64"]).decode("utf-8", errors="replace")
+                read = parse_sp_energy_from_log(text, (node.get("level_of_theory") or {}).get("method"))
+                if read is None:
+                    unread.append(node["key"])
+                else:
+                    differences[node["key"]] = abs(stated - read)
+            for value in node.values():
+                visit(value)
+        elif isinstance(node, list):
+            for value in node:
+                visit(value)
+
+    visit(payload)
+    exact = 1e-13
+    return {
+        "compared": len(differences),
+        "not_readable_from_the_log": sorted(unread),
+        "within_1e-13_hartree": sum(1 for d in differences.values() if d <= exact),
+        "above_1e-13_hartree": {key: d for key, d in sorted(differences.items()) if d > exact},
+        "largest_difference_hartree": max(differences.values(), default=None),
+        "tolerance_hartree": SP_ENERGY_ABS_TOL_HARTREE,
+        "within_tolerance": sum(1 for d in differences.values() if d <= SP_ENERGY_ABS_TOL_HARTREE),
+    }
+
+
 def build(root: Path, data_root: Path | None = None, transport_sources: Path | None = None) -> dict[str, Any]:
     from scripts.pdep_ingestion.builder import build_network_pdep_payload, load_transport_declaration
 
@@ -153,6 +193,7 @@ def build(root: Path, data_root: Path | None = None, transport_sources: Path | N
         "data_files_from_data_root": gap.data_files_from_data_root,
         "followups": gap.followups,
         **output_log_counts(payload),
+        "single_point_energy_agreement": single_point_energy_agreement(payload),
     }
     return {
         "payload": payload,

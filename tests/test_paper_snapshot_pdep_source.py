@@ -127,6 +127,14 @@ def test_the_log_count_includes_a_scan_log_carried_outside_the_calculations_list
     assert modules.pdep_payload.output_log_counts(payload) == {"output_log_attachments": 3, "distinct_output_log_files": 2}
 
 
+def test_the_stated_single_point_energies_are_compared_with_the_logs(modules):
+    agreement = modules.pdep_payload.build(RUN, DATA_ROOT)["ingestion"]["single_point_energy_agreement"]
+
+    assert agreement["compared"] > 0 and agreement["not_readable_from_the_log"] == []
+    assert agreement["within_tolerance"] == agreement["compared"]
+    assert agreement["largest_difference_hartree"] <= agreement["tolerance_hartree"]
+
+
 def test_without_a_data_root_the_payload_attaches_no_logs(modules):
     built = modules.pdep_payload.build(RUN)
     assert built["ingestion"]["output_log_attachments"] == 0
