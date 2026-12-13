@@ -226,21 +226,26 @@ def approve_in_plan_order(curator: Curator, submission_id: int, rows: list[dict[
     """Approve record by record the records the submission's approval plan lists, in its order (sources first).
 
     ``rows`` are the submission's review rows. The plan is read after any rejection, so a record resting on a rejected
-    one is not in it; each record the plan leaves out is returned with its reason.
+    one is not in it; each record the plan leaves out is returned with its reason, and one the curator already rejected
+    (``rows`` read after the rejections) is listed and not approved.
     """
     plan = curator.ok("GET", f"/submissions/{submission_id}/approval-plan")
     by_ref = {row.get("record_public_ref"): row for row in rows}
     approved = []
+    already_rejected = []
     for entry in plan["would_approve"]:
         row = by_ref.get(entry["record_ref"])
         if row is None:
             raise RuntimeError(f"curation: the approval plan lists {entry['record_ref']}, which has no review row")
+        if row.get("status") == "rejected":
+            already_rejected.append({"record_type": row["record_type"], "record_ref": entry["record_ref"]})
+            continue
         approved.append(_set_review(curator, row, "approved", note))
     left = [
         {"record_type": str(getattr(w["record_type"], "value", w["record_type"])), "record_ref": w.get("record_ref"), "reason": w["reason"]}
         for w in plan.get("would_refuse") or []
     ]
-    return {"approved": approved, "left_unapproved": left}
+    return {"approved": approved, "left_unapproved": left, "already_rejected": already_rejected}
 
 
 def review_caught_error(curator: Curator, report: Report, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -274,7 +279,8 @@ def review_caught_error(curator: Curator, report: Report, cfg: dict[str, Any]) -
         )
         if reject:
             rejected.append(_set_review(curator, row, "rejected", note_reject))
-    placed = approve_in_plan_order(curator, response["submission_id"], rows, note_approve)
+    current = [r for r in _submission_reviews(curator, response["submission_id"]) if r["record_type"] != "artifact"]
+    placed = approve_in_plan_order(curator, response["submission_id"], current, note_approve)
     approved = placed["approved"]
     if not any(r["record_type"] == "kinetics" for r in rejected) or not any(
         r["record_type"] == "transition_state_entry" for r in rejected
@@ -289,6 +295,7 @@ def review_caught_error(curator: Curator, report: Report, cfg: dict[str, Any]) -
         "rejected": rejected,
         "approved": approved,
         "left_unapproved": placed["left_unapproved"],
+        "already_rejected": placed["already_rejected"],
     }
 
 

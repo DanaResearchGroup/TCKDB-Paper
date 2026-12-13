@@ -166,3 +166,21 @@ def test_records_are_approved_one_by_one_in_the_order_the_plan_gives(curation):
     assert patches == ["/record-reviews/calculation/1", "/record-reviews/thermo/2", "/record-reviews/kinetics/3"]
     assert [d["record_type"] for d in done["approved"]] == ["calculation", "thermo", "kinetics"]
     assert done["left_unapproved"] == []
+
+
+def test_a_record_the_plan_lists_but_the_curator_rejected_is_not_approved(curation):
+    plan = {"would_approve": [
+        {"record_type": "transition_state", "record_ref": "ts_a"},
+        {"record_type": "thermo", "record_ref": "thm_b"},
+    ], "would_refuse": []}
+    rows = [
+        {"record_type": "transition_state", "record_id": 23, "record_public_ref": "ts_a", "status": "rejected"},
+        {"record_type": "thermo", "record_id": 2, "record_public_ref": "thm_b", "status": "not_reviewed"},
+    ]
+    server = _Server(pending=[], approve={}, plan=plan)
+
+    done = curation.approve_in_plan_order(server, 7, rows, "ok")
+
+    assert [c[1] for c in server.calls if c[0] == "PATCH"] == ["/record-reviews/thermo/2"]
+    assert [d["record_type"] for d in done["approved"]] == ["thermo"]
+    assert done["already_rejected"] == [{"record_type": "transition_state", "record_ref": "ts_a"}]
