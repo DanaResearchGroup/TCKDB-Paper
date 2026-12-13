@@ -44,7 +44,8 @@ names, by digest; every TCKDB tool the build calls (`tckdb_archive.py`, `bootstr
   - Output logs: `data_root` names the directory the run's relative file names resolve under. The ingester runs with
     `include_artifacts=True`, so each electronic-structure output log it finds there is attached to its calculation
     (`build_report.json`, `pdep_network.output_logs` and `pdep_network.ingestion`: attachments, distinct files, data files
-    read from the data root, the run's follow-ups). A build without `data_root` stops.
+    read from the data root, the run's follow-ups, and `single_point_energy_agreement`: each stated single-point energy against
+    the one TCKDB's parser reads from its log). A build without `data_root` stops.
   - Transport: the optional `transport_sources` file declares transport data; the species with no declaration are listed
     in `pdep_network.ingestion` (`transport_undeclared`).
   - Deposited: 11 species, 5 transition states with geometry (TS7 has none in the run and enters only its
@@ -184,8 +185,8 @@ Generators run for the snapshot (`EXPECTED_OUTPUTS` in `build.py`, 21): `corpus_
     Without Cantera the output says `cantera_not_installed`, and the build refuses that.
 - `ch3_enthalpy_of_formation`: every [CH3] thermo record (H298, level, the deposit it came from) and the H298
   selection answer with a level-of-theory filter.
-- `network_n2h3`: wells, channels and k(T, P) forms of the stored network, and k(1000 K, 1 bar) of NH3N -> N2H3 from
-  the stored Chebyshev fit.
+- `network_n2h3`: wells, channels and k(T, P) forms of the stored network, its stored output logs, the program and
+  version each of its calculations cites, and k(1000 K, 1 bar) of NH3N -> N2H3 from the stored Chebyshev fit.
 - `chemkin_reconciliation`: the formic acid model file's reactions against the rate records and reactions stored,
   with every line not stored as its own reaction and why.
 - `species_thermo_sources`: species with thermo from more than one source, with H298, S298 and Cp(300 K) per record.
