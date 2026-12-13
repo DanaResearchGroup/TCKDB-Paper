@@ -55,7 +55,7 @@ jobs:
       - name: Check out the pinned tckdb-adapters
         run: |
           commit=$(python3 -c 'import tomllib; print(tomllib.load(open("pins.toml", "rb"))["tckdb_adapters"]["commit"])')
-          git clone --quiet https://github.com/calvinp0/tckdb-adapters.git "$RUNNER_TEMP/tckdb-adapters"
+          git clone --quiet https://github.com/TCKDB/tckdb-adapters.git "$RUNNER_TEMP/tckdb-adapters"
           git -C "$RUNNER_TEMP/tckdb-adapters" checkout --quiet "$commit"
           echo "TCKDB_ADAPTERS_ROOT=$RUNNER_TEMP/tckdb-adapters" >> "$GITHUB_ENV"
 

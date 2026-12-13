@@ -2,35 +2,36 @@
 
 [tckdb]
 repository = "https://github.com/TCKDB/TCKDB.git"
-commit = "67a812c7dec5cf2a10fc48955fa92bf71895d4f4"
-tag = "v0.4.0"
-image = "laxzal/tckdb-api:sha-67a812c7dec5cf2a10fc48955fa92bf71895d4f4"
-image_digest = "sha256:519a48331a634ea244a9b7346be3500faee086dd80487873f516ed8ec4cfdfba"
-image_version_tag = "laxzal/tckdb-api:0.4.0"
-image_version_tag_digest = "sha256:519a48331a634ea244a9b7346be3500faee086dd80487873f516ed8ec4cfdfba"
+commit = "fa0d7ad45a64dc4e7ebb91f2410f32eac06be459"
+# Empty: this is a commit pin, not a release. The saved image is then named by its sha tag.
+tag = ""
+image = "laxzal/tckdb-api:sha-fa0d7ad45a64dc4e7ebb91f2410f32eac06be459"
+image_digest = "sha256:8642de73b405d9fbb23f51730618ff2e19b8863079d5fa94dd44a076bdfd3fa0"
+image_version_tag = "laxzal/tckdb-api:sha-fa0d7ad45a64dc4e7ebb91f2410f32eac06be459"
+image_version_tag_digest = "sha256:8642de73b405d9fbb23f51730618ff2e19b8863079d5fa94dd44a076bdfd3fa0"
 
 # The platform images behind image_digest (a multi-platform index): manifest and config digests per platform.
 [tckdb.image_platforms."linux/amd64"]
-manifest = "sha256:7c933a9aa6ff92e325b9f535a7defa32e4eacb79498dbd34dd75bf43562fb602"
-config = "sha256:e6fdbe0abd8e657ef97d3ad7a4eb0fcce1e5a76db8c766e7428b7a6886fb595a"
+manifest = "sha256:091f59ae9e58b1f1667b5abebcd3464cafc99ba3901e450e9419b672ddeb6353"
+config = "sha256:361ff43a551d6c4ab072037147505d8866beab58b22c898770c2f47e6dcae9cc"
 
 [tckdb.image_platforms."linux/arm64"]
-manifest = "sha256:6f596e9b71d884f2ccd3667c3e64d4f4173255f4b25cbc077ff0dbc848910887"
-config = "sha256:345f6f59781fe1afa52085af052168e5c66e7ab56471e3157745af8f18a63fb1"
+manifest = "sha256:f38ef8df79810b1b4365f0d49cabe47dbe17cf680da3e8438c7bc303c493aca3"
+config = "sha256:18cbefcdb033d8d5a57a98669eec24fd0fbbe9f51d8c0f8ff69cce3ded37d3e4"
 
 # Package versions declared by the pinned TCKDB commit.
 [tckdb.packages]
-tckdb-client = "0.211.0"
-tckdb-schemas = "0.177.3"
+tckdb-client = "0.264.0"
+tckdb-schemas = "0.207.13"
 
 # The CHEMKIN and QCSchema adapters (snapshot build and unit tests) and the ARC adapter (the build's ARC source).
 [tckdb_adapters]
-repository = "https://github.com/calvinp0/tckdb-adapters.git"
-commit = "9fc09b226f3add5682cbdc6c63d5df3069058376"
-tckdb-arc = "0.15.22"
-tckdb-chemkin = "0.7.10"
-tckdb-core = "0.5.21"
-tckdb-qcschema = "0.9.12"
+repository = "https://github.com/TCKDB/tckdb-adapters.git"
+commit = "93b9e33032a7b5f550e9997804e80c294d7fbe2f"
+tckdb-arc = "0.15.26"
+tckdb-chemkin = "0.7.23"
+tckdb-core = "0.5.24"
+tckdb-qcschema = "0.9.13"
 
 [arc]
 repository = "https://github.com/ReactionMechanismGenerator/ARC.git"

@@ -153,3 +153,19 @@ def test_an_untagged_or_index_only_save_is_not_one_image(modules):
     index_only = {"manifests": [{"mediaType": "application/vnd.oci.image.index.v1+json", "digest": "sha256:" + "5" * 64}]}
     untagged = [{"Config": "blobs/sha256/" + "6" * 64, "RepoTags": None}]
     assert image.saved_image(index_only, untagged) is None
+
+
+def test_the_saved_version_is_the_release_number_or_the_sha_tag(modules, monkeypatch):
+    image = modules.image
+    commit = image.PINS["tckdb"]["commit"]
+    monkeypatch.setitem(image.PINS["tckdb"], "tag", "")
+    monkeypatch.setitem(image.PINS["tckdb"], "image_version_tag", f"laxzal/tckdb-api:sha-{commit}")
+    assert image.saved_version() == f"sha-{commit}"
+    monkeypatch.setitem(image.PINS["tckdb"], "tag", "v0.4.0")
+    monkeypatch.setitem(image.PINS["tckdb"], "image_version_tag", "laxzal/tckdb-api:0.4.0")
+    assert image.saved_version() == "0.4.0"
+
+
+def test_the_saved_file_is_named_by_the_saved_version(modules):
+    source = (SNAPSHOT_DIR / "build.py").read_text()
+    assert "image.saved_version()" in source and "image_version_tag" not in source

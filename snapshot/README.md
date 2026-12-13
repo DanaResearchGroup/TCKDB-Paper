@@ -112,11 +112,11 @@ and stops if `tckdb_client` or `tckdb_schemas` is imported from outside `tckdb/`
 ### The tckdb-adapters checkout
 
 The CHEMKIN and QCSchema adapters are not part of TCKDB. They come from a git checkout of
-[tckdb-adapters](https://github.com/calvinp0/tckdb-adapters) at the commit in `pins.toml` (`[tckdb_adapters]`), named
+[tckdb-adapters](https://github.com/TCKDB/tckdb-adapters) at the commit in `pins.toml` (`[tckdb_adapters]`), named
 by the top-level `adapter_path` of the sources file, the same way Source 2 names the checkout of its ARC adapter:
 
 ```bash
-git clone https://github.com/calvinp0/tckdb-adapters.git /path/to/tckdb-adapters
+git clone https://github.com/TCKDB/tckdb-adapters.git /path/to/tckdb-adapters
 git -C /path/to/tckdb-adapters checkout <commit from pins.toml>
 ```
 

@@ -50,12 +50,12 @@ Run the tests and the build in this environment. After moving the submodule to a
 again.
 
 The CHEMKIN and QCSchema adapters are not in TCKDB; they come from a git checkout of
-[tckdb-adapters](https://github.com/calvinp0/tckdb-adapters) at the commit in `pins.toml`, imported from source (no
+[tckdb-adapters](https://github.com/TCKDB/tckdb-adapters) at the commit in `pins.toml`, imported from source (no
 install). The tests find it through `TCKDB_ADAPTERS_ROOT`; the snapshot build through `adapter_path` in its sources
 file (`snapshot/README.md`).
 
 ```bash
-git clone https://github.com/calvinp0/tckdb-adapters.git ../tckdb-adapters
+git clone https://github.com/TCKDB/tckdb-adapters.git ../tckdb-adapters
 git -C ../tckdb-adapters checkout "$(python -c 'import tomllib; print(tomllib.load(open("pins.toml", "rb"))["tckdb_adapters"]["commit"])')"
 export TCKDB_ADAPTERS_ROOT="$PWD/../tckdb-adapters"
 ```

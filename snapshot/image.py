@@ -36,6 +36,11 @@ context: dict[str, Any] = {"env": {}, "adapters": None}
 PASSED = ("RATE_LIMIT_ENABLED",)
 
 
+def saved_version() -> str:
+    """The version in the saved file's name: the release number of a tagged pin, else the image's ``sha-<commit>`` tag."""
+    return PINS["tckdb"]["image_version_tag"].rsplit(":", 1)[1]
+
+
 def container_pythonpath(adapters: bool) -> str:
     """This repository, and the CHEMKIN and QCSchema adapters when a checkout is mounted."""
     paths = [PAPER]
