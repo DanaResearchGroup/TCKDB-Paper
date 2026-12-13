@@ -1043,3 +1043,26 @@ def test_a_ch3_record_must_be_both_selected_and_deposited_by_the_rate_records_su
     _release_with_the_use_case(db_session, entries, kinetics, thermo, [elsewhere], selected_ch3=elsewhere)
     request, reason = chemkin_export.resolve_request(db_session)
     assert request is None and "thermo records for [CH3]" in reason
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "thermo_single_conformer_not_exported",
+        "thermo_target_not_stated",
+        "thermo_enthalpy_reference_not_stated",
+        "only_reference_tier",
+    ],
+)
+def test_a_species_left_out_by_the_thermo_guard_is_named_with_its_reason(step, code):
+    gap = {"kind": "thermo", "ref": "spe_" + "a" * 26, "detail": "left out", "reason_code": code}
+    document = _with(_good_output(), manifest__gaps=[gap])
+    reasons = step.verify_output(document)
+    assert any(code in r and "spe_" + "a" * 26 in r and "thermo guard" in r for r in reasons)
+
+
+def test_another_gap_is_still_a_reason_to_refuse_the_output(step):
+    gap = {"kind": "kinetics_reversible", "ref": "rxe_" + "a" * 26, "detail": "states nothing"}
+    reasons = step.verify_output(_with(_good_output(), manifest__gaps=[gap]))
+    assert reasons and not any("thermo guard" in r for r in reasons)
+    assert any("kinetics_reversible" in r for r in reasons)

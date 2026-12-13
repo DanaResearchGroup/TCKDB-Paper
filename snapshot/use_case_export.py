@@ -33,6 +33,15 @@ DIRECTORY = "chemkin_export"
 REQUEST_FILE = "export_request.json"
 ALLOWED_FILES = frozenset({"chem.inp", "therm.dat", "tran.dat", "manifest.json"})
 OUTPUT_NAME = "use_case_chemkin_export"
+#: Reasons the exporter leaves a species' thermo record out; the fix is in the deposit declaration, not the guard.
+THERMO_GUARD_CODES = frozenset(
+    {
+        "thermo_single_conformer_not_exported",
+        "thermo_target_not_stated",
+        "thermo_enthalpy_reference_not_stated",
+        "only_reference_tier",
+    }
+)
 
 
 def problems(config: dict[str, Any]) -> list[str]:
@@ -271,8 +280,16 @@ def verify_output(document: dict[str, Any]) -> list[str]:
         out.append(f"Cantera did not load the files: {cantera.get('status')}: {cantera.get('error') or cantera.get('detail')}")
     out += _rate_problems(document.get("forward_rate") or {})
     out += _h298_problems(document.get("ch3_h298") or {})
-    if (document.get("manifest") or {}).get("gaps"):
-        out.append(f"the manifest lists gaps: {document['manifest']['gaps']}")
+    gaps = (document.get("manifest") or {}).get("gaps") or []
+    out += [
+        f"thermo guard: the export left out the thermo record of {g.get('ref')} ({g.get('reason_code')}): {g.get('detail')}"
+        for g in gaps
+        if g.get("kind") == "thermo" and g.get("reason_code") in THERMO_GUARD_CODES
+    ]
+    if gaps:
+        out.append(f"the manifest lists gaps: {gaps}")
+    if (document.get("manifest") or {}).get("counts", {}).get("species") not in (None, len(document.get("species") or [])):
+        out.append(f"the manifest counts {document['manifest']['counts']['species']} species, not {len(document.get('species') or [])}")
     from tckdb_paper_generators.chemkin_export import NAMED_SPECIES
 
     species = document.get("species") or []
