@@ -433,9 +433,13 @@ def _with_attestations(curator, report, call, data_license, terms, attested) -> 
 def cut_release(curator: Curator, report: Report, cfg: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
     """Register the policy, open the release, append its selections, check custody, publish, and read the manifest."""
     policy = curator.ok("POST", "/releases/policies", json=cfg["policy"])
-    create = {k: cfg[k] for k in ("tag", "title", "citation_text", "contact", "changelog_entry", "description") if k in cfg}
+    keys = ("tag", "title", "citation_text", "contact", "changelog_entry", "description", "data_license", "code_license")
+    create = {k: cfg[k] for k in keys if k in cfg}
     create.update(curation_policy_name=cfg["policy"]["name"], curation_policy_version=cfg["policy"]["version"])
     release = curator.ok("POST", "/releases", json=create)
+    for key in ("data_license", "code_license"):
+        if key in cfg and release.get(key) != cfg[key]:
+            raise RuntimeError(f"curation: the release was opened with {key} {release.get(key)!r}, not {cfg[key]!r}")
     handle = cfg["tag"]
     data_license = release.get("data_license") or "CC-BY-4.0"
     terms = dict(cfg.get("source_terms") or {})
