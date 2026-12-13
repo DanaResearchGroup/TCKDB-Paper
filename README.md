@@ -120,7 +120,7 @@ set -euo pipefail
 # 1. The image: load the deposited file (check its SHA-256 first), or pull the pinned digest on another platform.
 sha256sum tckdb-api-sha-ba393b459ba4efeb4d4c5acaa3f35b52c27ae1f3.tar.gz   # = build_record.json exports.image.sha256
 docker load -i tckdb-api-sha-ba393b459ba4efeb4d4c5acaa3f35b52c27ae1f3.tar.gz   # "Loaded image: laxzal/tckdb-api:sha-ba393b459ba4efeb4d4c5acaa3f35b52c27ae1f3"
-# docker pull laxzal/tckdb-api@sha256:8642de73b405d9fbb23f51730618ff2e19b8863079d5fa94dd44a076bdfd3fa0
+# docker pull laxzal/tckdb-api@sha256:9dab8637e574d3ef1d995f4c29bf3e4e047f135999cd9cc2331393bb72663be2
 IMAGE=$(python3 snapshot/image.py)          # the local pinned copy; no pull when one is present
 
 # 2. Postgres with the RDKit cartridge and an object store, from the submodule's compose file, once healthy.
