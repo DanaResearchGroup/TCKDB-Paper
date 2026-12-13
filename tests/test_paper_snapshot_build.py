@@ -370,3 +370,11 @@ def test_the_entry_read_back_is_the_one_holding_the_run_folders_files(readback):
 
 def test_no_entry_holding_a_run_file_is_none_not_the_first_entry(readback):
     assert readback.entry_holding_run_files({"tse_other": [_artifact(b"x")]}, {hashlib.sha256(b"y").hexdigest()}) == (None, [])
+
+
+def test_the_example_names_the_committed_transport_declaration_and_the_release_licence():
+    text = (SNAPSHOT_DIR / "sources.example.yml").read_text()
+
+    assert "transport_sources: snapshot/n2h3_transport_sources.json" in text
+    assert "data_license: CC-BY-NC-4.0" in text
+    assert (SNAPSHOT_DIR / "n2h3_transport_sources.json").is_file()

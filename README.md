@@ -176,4 +176,9 @@ the generators it runs (`snapshot/build.py`, `EXPECTED_OUTPUTS`), and step 4 reg
 
 ## Licence
 
-MIT, see `LICENSE`.
+The code is MIT, see `LICENSE`.
+
+The data the build deposits (the archive, the expected outputs and the CHEMKIN export) is released under CC BY-NC 4.0.
+The dataset release in the archive states it as `data_license` (`CC-BY-NC-4.0`). The formic acid model it holds
+(Wu and Grinberg Dana, *ACS Omega* 2026, 11, 6371) is published by its authors under CC BY 4.0, and its files stay
+under those terms.

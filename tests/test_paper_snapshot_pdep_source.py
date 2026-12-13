@@ -199,3 +199,38 @@ def test_the_reference_rate_is_read_when_chem_inp_names_a_species_its_species_se
     (tmp_path / "chem.inp").write_text(CHEM_INP)
     found = modules.pdep_payload.chemkin_reference_rate(tmp_path)
     assert found is not None and found["channel"] == "NH3N -> N2H3" and found["k_from_chem_inp"] > 0
+
+
+TRANSPORT_DECLARATION = Path(__file__).resolve().parents[1] / "snapshot" / "n2h3_transport_sources.json"
+ONE_D_MIN = {"cN2H2", "tN2H2", "H2NN", "N2H3", "NNH"}
+NOX_2018 = {"H2", "H", "NH2", "NH"}
+JASPER_MILLER_DOI = "10.1016/j.combustflame.2013.08.004"
+GLARBORG_DOI = "10.1016/j.pecs.2018.01.002"
+
+
+def test_the_n2h3_transport_declaration_loads_with_the_pinned_loader(modules):
+    from scripts.pdep_ingestion.builder import load_transport_declaration
+
+    declared = load_transport_declaration(TRANSPORT_DECLARATION)
+
+    assert set(declared) == ONE_D_MIN | {"NH3N"} | NOX_2018
+
+
+def test_the_n2h3_transport_declaration_cites_its_sources(modules):
+    from scripts.pdep_ingestion.builder import load_transport_declaration
+
+    declared = load_transport_declaration(TRANSPORT_DECLARATION)
+
+    for label in ONE_D_MIN:
+        assert declared[label].scientific_origin.value == "computed"
+        assert declared[label].literature["doi"] == JASPER_MILLER_DOI
+    assert declared["NH3N"].scientific_origin.value == "estimated"
+    assert declared["NH3N"].literature["doi"] == JASPER_MILLER_DOI
+    assert "N2H3" in declared["NH3N"].note and "unchanged" in declared["NH3N"].note
+    for label in NOX_2018:
+        assert declared[label].scientific_origin.value == "estimated"
+        assert declared[label].literature["doi"] == GLARBORG_DOI
+    # The bath gas is not declared: its source is a private communication that no origin kind states.
+    assert not {"N2", "N", "NH3"} & set(declared)
+    for entry in declared.values():
+        assert {"kind", "title", "journal", "year", "volume", "pages", "doi"} <= set(entry.literature)
