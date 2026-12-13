@@ -127,12 +127,31 @@ def test_the_log_count_includes_a_scan_log_carried_outside_the_calculations_list
     assert modules.pdep_payload.output_log_counts(payload) == {"output_log_attachments": 3, "distinct_output_log_files": 2}
 
 
-def test_the_stated_single_point_energies_are_compared_with_the_logs(modules):
-    agreement = modules.pdep_payload.build(RUN, DATA_ROOT)["ingestion"]["single_point_energy_agreement"]
+def test_the_stated_single_point_energies_are_compared_with_the_logs_wherever_they_sit(modules, monkeypatch):
+    import base64
 
-    assert agreement["compared"] > 0 and agreement["not_readable_from_the_log"] == []
-    assert agreement["within_tolerance"] == agreement["compared"]
-    assert agreement["largest_difference_hartree"] <= agreement["tolerance_hartree"]
+    from app.services import sp_energy_reconciliation
+
+    def log(text):
+        return [{"kind": "output_log", "filename": "sp.out", "content_base64": base64.b64encode(text.encode()).decode()}]
+
+    read = {"-1.0": -1.0, "-2.0": -2.0 + 6.4e-7, "-3.0": None}
+    monkeypatch.setattr(sp_energy_reconciliation, "parse_sp_energy_from_log", lambda text, method=None: read[text])
+    payload = {
+        "species": [
+            {"calculations": [{"key": "a_sp", "sp_electronic_energy_hartree": -1.0, "artifacts": log("-1.0")}]},
+            {"conformers": [{"calculation": {"key": "b_sp", "sp_electronic_energy_hartree": -2.0, "artifacts": log("-2.0")}}]},
+            {"calculations": [{"key": "c_sp", "sp_electronic_energy_hartree": -3.0, "artifacts": log("-3.0")}]},
+            {"calculations": [{"key": "d_freq", "artifacts": log("-1.0")}]},
+        ],
+        "transition_states": [],
+    }
+
+    agreement = modules.pdep_payload.single_point_energy_agreement(payload)
+
+    assert agreement["compared"] == 2 and agreement["not_readable_from_the_log"] == ["c_sp"]
+    assert agreement["within_1e-13_hartree"] == 1 and list(agreement["above_1e-13_hartree"]) == ["b_sp"]
+    assert agreement["within_tolerance"] == 2 and agreement["tolerance_hartree"] == 1e-6
 
 
 def test_without_a_data_root_the_payload_attaches_no_logs(modules):
