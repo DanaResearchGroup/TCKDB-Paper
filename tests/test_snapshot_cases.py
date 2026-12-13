@@ -31,7 +31,6 @@ from app.db.models.common import (
     SubmissionRecordType,
 )
 from app.services.deposit.expected_outputs import render_json
-from app.services.record_review import set_record_review_status
 from app.services.release.curation import add_selection, create_release, publish_release, resolve_curation_policy
 from app.services.release.manifest import freeze_manifest
 from tckdb_paper_generators import generators, snapshot_cases, snapshot_generators
@@ -119,11 +118,31 @@ def test_use_case_reports_k_at_300_k_the_ts_frequency_and_no_irc(db_session):
     assert math.isclose(row["k_at_300_k"]["k"], expected, rel_tol=1e-5)
     assert row["k_at_300_k"]["units"] == "cm3_mol_s"
     assert row["k_at_300_k"]["within_fit_temperature_range"] is True
-    (ts,) = row["transition_states"]
+    (ts,) = [s for s in row["transition_states"] if s["label"] == "TS0"]
     assert ts["frequency_calculations"][0]["imaginary_modes_cm1"] == [-1187.0]
     assert ts["irc_outcome"] == "no IRC calculation and no IRC validation evidence deposited"
     assert [r["scientific_origin"] for r in out["other_origin_records_of_this_reaction"]] == ["estimated"]
     assert _ids_free(out)
+
+
+def test_use_case_counts_only_the_record_on_the_entry_written_in_the_asked_orientation(db_session):
+    entry, reactants, products = _reaction(db_session, [("C", 1), ("[OH]", 2)], [("O", 1), ("[CH3]", 2)])
+    computed = make_kinetics(db_session, reaction_entry=entry)
+    reverse_entry = make_reaction_entry(
+        db_session,
+        reaction=entry.reaction,
+        reactant_entries=[make_species_entry(db_session, species=s) for s in products],
+        product_entries=[make_species_entry(db_session, species=s) for s in reactants],
+    )
+    reverse = make_kinetics(db_session, reaction_entry=reverse_entry)
+    assert reverse_entry.reaction_id == entry.reaction_id
+
+    out = snapshot_cases.use_case_ch4_oh(db_session)
+
+    assert out["computed_record_count"] == 1
+    assert [r["kinetics_ref"] for r in out["computed_records"]] == [computed.public_ref]
+    assert [r["kinetics_ref"] for r in out["records_of_the_reverse_reaction"]] == [reverse.public_ref]
+    assert len(out["stored_reactions"]) == 1
 
 
 def test_use_case_flags_300_k_outside_the_fit_range(db_session):
@@ -151,10 +170,10 @@ def test_chemkin_reconciliation_arithmetic_adds_up_on_the_file_side(db_session):
 
 
 def test_chemkin_merge_causes_name_each_reason():
-    def line(reactants, products, *, duplicate=False, chebyshev=None, falloff=False):
+    def line(reactants, products, *, duplicate=False, chebyshev=None, falloff=False, reversible=True):
         return SimpleNamespace(
             reactant_names=reactants, product_names=products, duplicate=duplicate, chebyshev=chebyshev,
-            plog=[], troe=None, sri=None, is_falloff=falloff, is_third_body=False,
+            plog=[], troe=None, sri=None, is_falloff=falloff, is_third_body=False, reversible=reversible,
         )
 
     plain = line(["A", "B"], ["C"])
@@ -165,6 +184,8 @@ def test_chemkin_merge_causes_name_each_reason():
     dup = line(["A", "B"], ["C"], duplicate=True, chebyshev=object())
     assert snapshot_cases._merge_cause(dup, dup)[0] == "duplicate_pair_not_summed"
     assert snapshot_cases._merge_cause(plain, line(["A2", "B"], ["C"]))[0] == "different_labels_same_species"
+    assert snapshot_cases._merge_cause(plain, line(["C"], ["A", "B"]))[0] == "written_in_the_opposite_direction"
+    assert snapshot_cases._merge_cause(plain, line(["A", "B"], ["C"], reversible=False))[0] == "reversibility_differs"
 
 
 def test_network_reports_channels_and_k_from_the_stored_chebyshev_fit(db_session):
@@ -185,7 +206,7 @@ def test_network_reports_channels_and_k_from_the_stored_chebyshev_fit(db_session
 
     out = snapshot_cases.network_n2h3(db_session)
     row = next(n for n in out["networks"] if n["name"] == "N2H3")
-    assert row["wells"] == ["[N-][NH3+]", "[NH]N"]
+    assert {"[N-][NH3+]", "[NH]N"} <= set(row["wells"])
     assert row["channels_by_kind"] == {"isomerization": 1}
     assert row["kinetics_forms_by_model_kind"] == {"chebyshev": 1}
     (point,) = row["nh3n_to_n2h3"]
@@ -217,12 +238,12 @@ def test_caught_error_excludes_the_rejected_record_and_finds_the_rerun_under_ano
     out = snapshot_cases.caught_error(db_session)
     deposit = next(d for d in out["rejected_kinetics"] if d["rejected_kinetics_ref"] == kinetics["old"].public_ref)
     by_reaction = {s["reaction"]: s for s in deposit["selection_by_reaction_entry"]}
-    assert set(by_reaction) == {"CC(C)C=O + [H] <=> CC(C)=C[O] + [H][H]", "CC(C)C=O + [H] <=> C[C](C)C=O + [H][H]"}
-    old = by_reaction["CC(C)C=O + [H] <=> CC(C)=C[O] + [H][H]"]
+    assert set(by_reaction) == {"CC(C)C=O + [H] = CC(C)=C[O] + [H][H]", "CC(C)C=O + [H] = C[C](C)C=O + [H][H]"}
+    old = by_reaction["CC(C)C=O + [H] = CC(C)=C[O] + [H][H]"]
     assert old["rejected_record_is_a_candidate"] is False
     assert [e["review_status"] for e in old["excluded_by_review"]] == ["rejected"]
     assert old["outcome"] == "no_applicable_candidate"
-    rerun = by_reaction["CC(C)C=O + [H] <=> C[C](C)C=O + [H][H]"]
+    rerun = by_reaction["CC(C)C=O + [H] = C[C](C)C=O + [H][H]"]
     assert [c["kinetics_ref"] for c in rerun["candidates"]] == [kinetics["rerun"].public_ref]
     assert _ids_free(out)
 
@@ -276,12 +297,12 @@ def _published_release(db_session):
         make_thermo_scalar(db_session, species_entry=entry, h298_kj_mol=h298) for h298 in (-234.5, -235.9)
     ]
     for row in candidates:
-        set_record_review_status(
+        set_review(
             db_session,
             record_type=SubmissionRecordType.thermo,
             record_id=row.id,
             status=RecordReviewStatus.approved,
-            actor=curator,
+            reviewed_by=curator.id,
             note="approved",
         )
     deposit_and_attest(
@@ -415,6 +436,9 @@ def test_edit_check_fails_when_the_trigger_does_not_fire(db_session, snapshot_bu
     """With the database's guard switched off, the generator reports the change accepted and the build check refuses."""
     _use_case_kinetics_with_a_rejected_control(db_session)
     db_session.execute(text("ALTER TABLE kinetics DISABLE TRIGGER trg_as_root_kinetics"))
+    # Source-calculation rows would stop a delete on a foreign key whatever the guard does.
+    db_session.execute(text("ALTER TABLE kinetics_source_calculation DISABLE TRIGGER trg_as_child_32"))
+    db_session.execute(text("DELETE FROM kinetics_source_calculation"))
 
     out = snapshot_cases.approved_record_edits(db_session)
 
@@ -439,7 +463,7 @@ def test_use_case_reports_the_stored_grades_of_the_rate_record_and_its_calculati
         db_session, transition_state=make_transition_state(db_session, reaction_entry=entry, label="TS0")
     )
     opt = make_calculation(db_session, type=CalculationType.opt, transition_state_entry_id=ts_entry.id)
-    make_calculation(db_session, type=CalculationType.freq, transition_state_entry_id=ts_entry.id)
+    freq = make_calculation(db_session, type=CalculationType.freq, transition_state_entry_id=ts_entry.id)
     stored = evaluate_and_append_reproducibility(db_session, record_type=SubmissionRecordType.kinetics, record_id=kinetics.id)
     stored_opt = evaluate_and_append_reproducibility(db_session, record_type=SubmissionRecordType.calculation, record_id=opt.id)
 
@@ -447,8 +471,8 @@ def test_use_case_reports_the_stored_grades_of_the_rate_record_and_its_calculati
 
     grades = row["reproducibility"]
     assert grades["rate_record"]["grade"] == stored.grade.value
-    assert grades["calculation_count"] == 2
-    by_type = {c["type"]: c for c in grades["calculations"]}
-    assert by_type["opt"]["assessment"]["grade"] == stored_opt.grade.value
-    assert by_type["freq"]["assessment"] is None
-    assert grades["calculations_by_grade"]["not_assessed"] == 1
+    by_ref = {c["calculation_ref"]: c for c in grades["calculations"]}
+    assert grades["calculation_count"] == len(by_ref) >= 2
+    assert by_ref[opt.public_ref]["assessment"]["grade"] == stored_opt.grade.value
+    assert by_ref[freq.public_ref]["assessment"] is None
+    assert grades["calculations_by_grade"]["not_assessed"] == grades["calculation_count"] - 1

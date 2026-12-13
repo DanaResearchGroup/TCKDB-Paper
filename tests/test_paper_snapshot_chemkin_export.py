@@ -20,9 +20,15 @@ import cantera as ct
 import pytest
 
 from app.db.models.app_user import AppUser
-from app.db.models.common import AppUserRole, ArrheniusAUnits, PhaseKind, RecordReviewStatus, SubmissionRecordType
+from app.db.models.common import (
+    AppUserRole,
+    ArrheniusAUnits,
+    KineticsDirection,
+    PhaseKind,
+    RecordReviewStatus,
+    SubmissionRecordType,
+)
 from app.services.deposit.expected_outputs import render_json
-from app.services.record_review import set_record_review_status
 from app.services.release.curation import add_selection, create_release, publish_release, resolve_curation_policy
 from tckdb_paper_generators import chemkin_export
 from tckdb_paper_generators.registry import GENERATORS
@@ -36,6 +42,7 @@ from tests.services.scientific_read._factories import (
     make_species,
     make_species_entry,
     make_thermo_scalar,
+    set_review,
 )
 
 SNAPSHOT_DIR = Path(__file__).resolve().parents[1] / "snapshot"
@@ -218,8 +225,10 @@ def _seed(db_session):
         product_entries=[entries["O"], entries["[CH3]"]],
     )
     kinetics = make_kinetics(
-        db_session, reaction_entry=entry, a=1459.78, a_units=ArrheniusAUnits.cm3_mol_s, n=3.46761, ea_kj_mol=8.50629
+        db_session, reaction_entry=entry, a=1459.78, a_units=ArrheniusAUnits.cm3_mol_s, n=3.46761, ea_kj_mol=8.50629,
+        direction=KineticsDirection.forward,
     )
+    kinetics.reversible = True
     thermo = {s: make_thermo_scalar(db_session, species_entry=e, h298_kj_mol=144.81522 if s == "[CH3]" else -10.0) for s, e in entries.items()}
     return entry, entries, kinetics, thermo
 
@@ -320,8 +329,9 @@ def _release_with_the_use_case(db_session, entries, kinetics, thermo, decoys, *,
     db_session.flush()
     records = [(SubmissionRecordType.kinetics, kinetics.id)] + [(SubmissionRecordType.thermo, t.id) for t in thermo.values()]
     for record_type, record_id in records + [(SubmissionRecordType.thermo, d.id) for d in decoys]:
-        set_record_review_status(
-            db_session, record_type=record_type, record_id=record_id, status=RecordReviewStatus.approved, actor=curator, note="ok"
+        set_review(
+            db_session, record_type=record_type, record_id=record_id, status=RecordReviewStatus.approved,
+            reviewed_by=curator.id, note="ok",
         )
     deposit_and_attest(db_session, depositor=curator, records=records)
     deposit_and_attest(db_session, depositor=curator, records=[(SubmissionRecordType.thermo, d.id) for d in decoys])

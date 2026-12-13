@@ -70,26 +70,39 @@ def content_key(row: dict[str, Any]) -> str:
     return _REF.sub("", json.dumps(row, sort_keys=True, default=str))
 
 
-def _side(reaction, role: str) -> str:
-    names: list[str] = []
+def reaction_sides(reaction) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The two sides of a stored reaction as sorted SMILES tuples, ordered by their text (a reaction names no direction)."""
+    sides: dict[int, list[str]] = {}
     for participant in reaction.participants:
-        if getattr(participant.role, "value", participant.role) == role:
-            names += [participant.species.smiles] * participant.stoichiometry
-    return " + ".join(sorted(names))
+        sides.setdefault(participant.side, []).extend([participant.species.smiles] * participant.stoichiometry)
+    first, second = sorted(tuple(sorted(names)) for names in sides.values())
+    return first, second
 
 
-def equation(reaction) -> str | None:
-    """``A + B <=> C + D`` (``=>`` when irreversible), each side in SMILES order."""
-    if reaction is None:
+def entry_sides(entry) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The reactants and products of a reaction entry as it was written, each a sorted tuple of SMILES."""
+    written: dict[str, list[str]] = {"reactant": [], "product": []}
+    for participant in entry.structure_participants:
+        role = getattr(participant.role, "value", participant.role)
+        written[role].append(participant.species_entry.species.smiles)
+    return tuple(sorted(written["reactant"])), tuple(sorted(written["product"]))
+
+
+def equation(record) -> str | None:
+    """``A + B = C + D``: a reaction entry as written, or a stored reaction by its two sides in SMILES order.
+
+    A reaction is the unordered pair of its sides and states no direction; the arrow of a rate is on its kinetics record.
+    """
+    if record is None:
         return None
-    arrow = "<=>" if reaction.reversible else "=>"
-    return f"{_side(reaction, 'reactant')} {arrow} {_side(reaction, 'product')}"
+    left, right = entry_sides(record) if hasattr(record, "structure_participants") else reaction_sides(record)
+    return f"{' + '.join(left)} = {' + '.join(right)}"
 
 
 def _ts_reaction(calc) -> str | None:
     """The reaction of a calculation's transition-state entry, or None for any other calculation."""
     entry = calc.transition_state_entry if calc is not None else None
-    return equation(entry.transition_state.reaction_entry.reaction) if entry is not None else None
+    return equation(entry.transition_state.reaction_entry) if entry is not None else None
 
 
 def _software_label(release) -> str:

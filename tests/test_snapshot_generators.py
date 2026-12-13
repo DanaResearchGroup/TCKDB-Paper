@@ -175,7 +175,7 @@ def test_thermo_selection_outcomes_names_the_sole_eligible_record_as_the_only_on
 def test_thermo_selection_outcomes_says_when_a_record_declares_nothing(db_session):
     species = make_species(db_session, smiles="CCC")
     entry = make_species_entry(db_session, species=species)
-    make_thermo_scalar(db_session, species_entry=entry)  # no target, no phase
+    make_thermo_scalar(db_session, species_entry=entry, thermodynamic_target_kind=None)  # no target, no phase
 
     out = snapshot_generators.thermo_selection_outcomes(db_session)
     row = next(r for r in out["entries"] if r["species_entry_ref"] == entry.public_ref)
