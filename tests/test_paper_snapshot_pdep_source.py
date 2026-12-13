@@ -213,7 +213,7 @@ def test_the_n2h3_transport_declaration_loads_with_the_pinned_loader(modules):
 
     declared = load_transport_declaration(TRANSPORT_DECLARATION)
 
-    assert set(declared) == ONE_D_MIN | {"NH3N"} | NOX_2018
+    assert set(declared) == ONE_D_MIN | {"NH3N"} | NOX_2018 | {"N2"}
 
 
 def test_the_n2h3_transport_declaration_cites_its_sources(modules):
@@ -230,7 +230,46 @@ def test_the_n2h3_transport_declaration_cites_its_sources(modules):
     for label in NOX_2018:
         assert declared[label].scientific_origin.value == "estimated"
         assert declared[label].literature["doi"] == GLARBORG_DOI
-    # The bath gas is not declared: its source is a private communication that no origin kind states.
-    assert not {"N2", "N", "NH3"} & set(declared)
-    for entry in declared.values():
-        assert {"kind", "title", "journal", "year", "volume", "pages", "doi"} <= set(entry.literature)
+    assert declared["N2"].scientific_origin.value == "computed"
+    assert declared["N2"].literature is None
+    assert declared["N2"].note == "private communication (J. Jasper, Argonne)"
+    # N and NH3 are not deposited as species, so their parameters are not declared.
+    assert not {"N", "NH3"} & set(declared)
+    for label, entry in declared.items():
+        if label != "N2":
+            assert {"kind", "title", "journal", "year", "volume", "pages", "doi"} <= set(entry.literature)
+
+
+ENERGY_TRANSFER_NOTE = "by analogy to N3H5, private communication (J. Jasper, Argonne)"
+
+
+def test_the_n2h3_energy_transfer_declaration_loads(modules):
+    from scripts.pdep_ingestion.builder import load_energy_transfer_declaration
+
+    declared = load_energy_transfer_declaration(TRANSPORT_DECLARATION)
+
+    assert declared.scientific_origin.value == "estimated"
+    assert declared.literature is None
+    assert declared.note == ENERGY_TRANSFER_NOTE
+
+
+def test_the_payload_states_the_declared_energy_transfer_origin(modules, tmp_path):
+    declaration = tmp_path / "declaration.json"
+    declaration.write_text(json.dumps({"energy_transfer": {"scientific_origin": "estimated", "note": ENERGY_TRANSFER_NOTE}}))
+
+    built = modules.pdep_payload.build(RUN, DATA_ROOT, declaration)
+
+    (entry,) = built["payload"]["solve"]["energy_transfer"]
+    assert entry["scientific_origin"] == "estimated"
+    assert entry["note"] == ENERGY_TRANSFER_NOTE
+    assert "literature" not in entry
+    assert built["ingestion"]["energy_transfer_origin_declared"] is True
+
+
+def test_without_a_declaration_the_energy_transfer_states_no_origin(modules):
+    built = modules.pdep_payload.build(RUN, DATA_ROOT)
+
+    (entry,) = built["payload"]["solve"]["energy_transfer"]
+    assert "scientific_origin" not in entry
+    assert entry["note"].startswith("The run declared a single energyTransferModel")
+    assert built["ingestion"]["energy_transfer_origin_declared"] is False
