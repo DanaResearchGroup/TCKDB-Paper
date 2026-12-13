@@ -76,6 +76,20 @@ def check_artifact_digests(artifacts: list[dict[str, Any]], local: set[str], dow
     }
 
 
+def entry_holding_run_files(by_entry: dict[str, list[dict[str, Any]]], local: set[str]) -> tuple[str | None, list[dict[str, Any]]]:
+    """The entry (``by_entry``: its ref to its output-log artifacts) with the most logs that are local files, and those logs.
+
+    Several runs can deposit a transition state for one reaction, so the first entry is not necessarily this run's.
+    Returns ``(None, [])`` when no entry holds a local file.
+    """
+    best: tuple[str | None, list[dict[str, Any]]] = (None, [])
+    for ref, logs in sorted(by_entry.items()):
+        mine = [a for a in logs if uploaded_digest(a) in local]
+        if len(mine) > len(best[1]):
+            best = (ref, mine)
+    return best
+
+
 def check_e2(client, cfg: dict[str, Any]) -> dict[str, Any]:
     root = Path(cfg["root"]).expanduser()
     levels = list(cfg.get("levels") or source_e2.LEVELS_AVAILABLE)
@@ -158,21 +172,24 @@ def check_arc(client, cfg: dict[str, Any]) -> dict[str, Any]:
         and r["kinetics"]["scientific_origin"] == "computed"
     ]
     reaction_ref = kinetics[0]["reaction"]["reaction_ref"]
-    states = client.search_transition_states(reaction_ref=reaction_ref)["records"]
-    entry_ref = states[0]["transition_state_entry"]["transition_state_entry_ref"]
-    artifacts = client.search_artifacts(transition_state_entry_ref=entry_ref, artifact_kind="output_log", limit=200)
-    summaries = [r["artifact"] if "artifact" in r else r for r in artifacts["records"]]
-    digests = check_artifact_digests(summaries, source_digests | {uploaded_digest(a) for a in summaries}, client.download_artifact)
+    states = client.search_transition_states(reaction_ref=reaction_ref, limit=200)["records"]
+    by_entry: dict[str, list[dict[str, Any]]] = {}
+    for state in states:
+        ref = state["transition_state_entry"]["transition_state_entry_ref"]
+        found_logs = client.search_artifacts(transition_state_entry_ref=ref, artifact_kind="output_log", limit=200)
+        by_entry[ref] = [r["artifact"] if "artifact" in r else r for r in found_logs["records"]]
+    entry_ref, summaries = entry_holding_run_files(by_entry, source_digests)
+    digests = check_artifact_digests(summaries, source_digests, client.download_artifact)
     return {
         "sample": f"{run}: C + [OH] <=> [CH3] + O, transition state entry {entry_ref}",
         "kinetics_records_found": len(kinetics),
         "kinetics_records_in_the_reference_tier": len(found.get("reference_records", [])),
-        "transition_state_output_logs_found": digests["uploaded_files_found"],
-        "output_logs_that_are_run_files": sum(1 for a in summaries if uploaded_digest(a) in source_digests),
+        "transition_state_entries_of_the_reaction": len(by_entry),
+        "output_logs_of_the_entry": len(by_entry.get(entry_ref, [])),
+        "output_logs_that_are_run_files": len(summaries),
         "output_logs_stored_masked": digests["masked_on_upload"],
         "downloaded_digest_matches_stored": digests["download_digest_matches_stored"],
-        "pass": bool(kinetics) and bool(summaries) and {uploaded_digest(a) for a in summaries} <= source_digests
-        and digests["pass"],
+        "pass": entry_ref is not None and digests["pass"],
     }
 
 

@@ -355,3 +355,18 @@ def test_a_download_that_does_not_hash_to_the_stored_digest_fails(readback):
     artifacts = [_artifact(b"stored")]
     found = readback.check_artifact_digests(artifacts, {hashlib.sha256(b"stored").hexdigest()}, lambda d: b"tampered")
     assert found["pass"] is False and found["download_digest_matches_stored"] is False
+
+
+def test_the_entry_read_back_is_the_one_holding_the_run_folders_files(readback):
+    mine, other = b"mine", b"another run's"
+    by_entry = {
+        "tse_other": [_artifact(other)],
+        "tse_mine": [_artifact(b"masked", uploaded=mine), _artifact(b"plain")],
+    }
+    local = {hashlib.sha256(mine).hexdigest(), hashlib.sha256(b"plain").hexdigest()}
+    entry, logs = readback.entry_holding_run_files(by_entry, local)
+    assert entry == "tse_mine" and len(logs) == 2
+
+
+def test_no_entry_holding_a_run_file_is_none_not_the_first_entry(readback):
+    assert readback.entry_holding_run_files({"tse_other": [_artifact(b"x")]}, {hashlib.sha256(b"y").hexdigest()}) == (None, [])
