@@ -46,8 +46,23 @@ names, by digest; every TCKDB tool the build calls (`tckdb_archive.py`, `bootstr
     (`build_report.json`, `pdep_network.output_logs` and `pdep_network.ingestion`: attachments, distinct files, data files
     read from the data root, the run's follow-ups, and `single_point_energy_agreement`: each stated single-point energy against
     the one TCKDB's parser reads from its log). A build without `data_root` stops.
-  - Transport: the optional `transport_sources` file declares transport data; the species with no declaration are listed
-    in `pdep_network.ingestion` (`transport_undeclared`).
+  - Transport: `transport_sources` (`snapshot/n2h3_transport_sources.json`) declares where each species' collision
+    parameters (sigma, epsilon) come from, by the comment beside its `collisionModel` in `input.py`. The numbers come from
+    `input.py`; the file states only origin, note and literature. The server stores one transport record per declared
+    species and links it to the network solve. A species with no declaration is listed in `pdep_network.ingestion`
+    (`transport_undeclared`).
+    - `OneDMinN2` (`cN2H2`, `tN2H2`, `H2NN`, `N2H3`, `NNH`): origin `computed`, with Jasper and Miller, *Combust. Flame*
+      2014, 161, 101-110 (doi:10.1016/j.combustflame.2013.08.004), which describes the OneDMin method, here with an N2 bath.
+    - `OneDMinN2, from N2H3` (`NH3N`): origin `estimated`, same literature. `NH3N` uses the values of `N2H3` unchanged;
+      they were not computed for it, and its note says so.
+    - `NOx2018` (`H2`, `H`, `NH2`, `NH`): origin `estimated`, with Glarborg, Miller, Ruscic and Klippenstein, *Prog.
+      Energy Combust. Sci.* 2018, 67, 31-68 (doi:10.1016/j.pecs.2018.01.002).
+    - Not declared: `N2`, the bath gas. Its parameters come from a private communication (`Jasper, ANL`) with no
+      publication, and no origin kind states that, so its record is not deposited and the
+      `network_solve_lennard_jones_not_linked` warning names it. `N` and `NH3` are not deposited as species, so their
+      parameters are not declared either.
+    - Not carried: the source of the energy-transfer model (`Jasper, ANL, N3H5` on every species). The upload has no
+      origin or literature field for it, and the ingester writes its own note.
   - Deposited: 11 species, 5 transition states with geometry (TS7 has none in the run and enters only its
     micro-reaction), 6 micro-reactions, 7 states, 21 channels with their Chebyshev fits.
   - Not deposited: `N` and `NH3`, which `input.py` declares but no isomer, reactant channel, reaction or bath gas names;
@@ -197,14 +212,15 @@ Generators run for the snapshot (`EXPECTED_OUTPUTS` in `build.py`, 21): `corpus_
 Every generator orders its rows by content, never by public ref, and emits no timestamp, so two builds compare equal
 once refs are masked.
 
-## The literature row depends on the network
+## The literature rows depend on the network
 
-The CHEMKIN deposit cites the paper by DOI, and the server fetches the DOI's metadata from Crossref when it stores
-the literature row. The row, and so the archive, therefore depends on whether that lookup was reachable and what the
+The CHEMKIN deposit and the two transport sources of the N2H3 network cite their papers by DOI, and the server fetches
+each DOI's metadata from Crossref when it stores the literature row. The rows, and so the archive, therefore depend on whether that lookup was reachable and what the
 registry returned at the time. `build_record.json` records what was stored: the title, whether the title came from
 the registry or from the sources file (`title_source`), and the number of authors. The literature payload has no
 author field, and in the build checked the stored row had no authors (`authors_stored` in the record). Rebuilding offline, or after the registry changes the
-record, can change that row and nothing else.
+record, can change those rows and nothing else. A transport declaration gives the full fragment, so a failed lookup
+stores the title given in the file (`title_source`).
 
 ## Curation is a demonstration
 
@@ -244,6 +260,9 @@ block of the sources file.
     `thermo` with a SMILES), each named by its ARC run;
   - the custody check (`tckdb/backend/scripts/ops/verify_artifact_integrity.py --release`);
   - publication. No DOI is minted.
+  - Licence: the release is opened under `curation.release.data_license` (`CC-BY-NC-4.0`), and the build stops if the
+    server opens it under another. The ARC deposits keep the licence their depositor attested (`CC-BY-4.0`), which
+    covers publication under `CC-BY-NC-4.0`.
   - Rights: the ARC deposits carry the depositor's `rights` fragment (`sources.arc_runs.rights`, tckdb-arc 0.15.6 or
     later). A deposit the release ships that has no rights basis is attested by the curator with `source_terms` when it
     came from a source named in `curation.release.source_terms`; any other stops the build.
