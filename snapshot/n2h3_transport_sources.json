@@ -128,5 +128,13 @@
       "pages": "31-68",
       "doi": "10.1016/j.pecs.2018.01.002"
     }
+  },
+  "N2": {
+    "scientific_origin": "computed",
+    "note": "private communication (J. Jasper, Argonne)"
+  },
+  "energy_transfer": {
+    "scientific_origin": "estimated",
+    "note": "by analogy to N3H5, private communication (J. Jasper, Argonne)"
   }
 }

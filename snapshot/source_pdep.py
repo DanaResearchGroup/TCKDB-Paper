@@ -9,7 +9,8 @@ the fit Arkane wrote to ``chem.inp``, under ``arkane_reference_rate``.
 The output logs the run's ``input.py`` names (``Log()``) live outside the run directory. ``data_root`` is the directory
 they are found under (read-only); the ingester attaches each as an ``output_log`` of its calculation, and the data files
 (``<label>.py``) it finds there stand in for ones missing from the run. ``transport_sources`` (optional) is a JSON file
-declaring where each species' collision parameters come from; without it the species carry no transport block.
+declaring where each species' collision parameters come from, and under ``energy_transfer`` where the network's
+energy-transfer model comes from; without it the species carry no transport block and the model states no origin.
 
 Entry::
 

@@ -57,12 +57,15 @@ names, by digest; every TCKDB tool the build calls (`tckdb_archive.py`, `bootstr
       they were not computed for it, and its note says so.
     - `NOx2018` (`H2`, `H`, `NH2`, `NH`): origin `estimated`, with Glarborg, Miller, Ruscic and Klippenstein, *Prog.
       Energy Combust. Sci.* 2018, 67, 31-68 (doi:10.1016/j.pecs.2018.01.002).
-    - Not declared: `N2`, the bath gas. Its parameters come from a private communication (`Jasper, ANL`) with no
-      publication, and no origin kind states that, so its record is not deposited and the
-      `network_solve_lennard_jones_not_linked` warning names it. `N` and `NH3` are not deposited as species, so their
-      parameters are not declared either.
-    - Not carried: the source of the energy-transfer model (`Jasper, ANL, N3H5` on every species). The upload has no
-      origin or literature field for it, and the ingester writes its own note.
+    - `N2`, the bath gas: origin `computed`, no literature, and the note `private communication (J. Jasper, Argonne)`.
+      The ingester adds the run's own comment on the species, so the stored note ends with `Comment in the Arkane input:
+      Jasper, ANL`. The record has no calculation and no publication behind it, so TCKDB does not approve it.
+    - Not declared: `N` and `NH3`, which are not deposited as species, so their parameters are not declared either.
+  - Energy transfer: the same file declares where the network's one energy-transfer model comes from, under the key
+    `energy_transfer`: origin `estimated`, no literature, and the note `by analogy to N3H5, private communication
+    (J. Jasper, Argonne)`. The numbers come from `input.py`. The network solve stores that origin and note on its
+    energy-transfer entry (`pdep_network.ingestion.energy_transfer_origin_declared`). The model is still stated once for
+    the whole network, which the upload warns about (`network_wide_energy_transfer_scope`).
   - Deposited: 11 species, 5 transition states with geometry (TS7 has none in the run and enters only its
     micro-reaction), 6 micro-reactions, 7 states, 21 channels with their Chebyshev fits.
   - Not deposited: `N` and `NH3`, which `input.py` declares but no isomer, reactant channel, reaction or bath gas names;

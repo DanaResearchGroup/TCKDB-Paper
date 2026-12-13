@@ -178,11 +178,16 @@ def test_records_are_approved_one_by_one_in_the_order_the_plan_gives(curation):
     assert done["left_unapproved"] == []
 
 
-def test_a_record_the_plan_lists_but_the_curator_rejected_is_not_approved(curation):
-    plan = {"would_approve": [
-        {"record_type": "transition_state", "record_ref": "ts_a"},
-        {"record_type": "thermo", "record_ref": "thm_b"},
-    ], "would_refuse": []}
+def _blocked(record_type, record_ref, review_status="rejected", refusal_code=None, identity_records=()):
+    return {
+        "record_type": record_type, "record_ref": record_ref, "review_status": review_status,
+        "target_status": "approved", "refusal_code": refusal_code, "identity_records": list(identity_records),
+    }
+
+
+def test_a_record_the_curator_rejected_is_listed_by_the_plan_as_blocking_and_is_not_approved(curation):
+    plan = {"would_approve": [{"record_type": "thermo", "record_ref": "thm_b"}], "would_refuse": [],
+            "blocking_records": [_blocked("transition_state", "ts_a")]}
     rows = [
         {"record_type": "transition_state", "record_id": 23, "record_public_ref": "ts_a", "status": "rejected"},
         {"record_type": "thermo", "record_id": 2, "record_public_ref": "thm_b", "status": "not_reviewed"},
@@ -194,12 +199,40 @@ def test_a_record_the_plan_lists_but_the_curator_rejected_is_not_approved(curati
     assert [c[1] for c in server.calls if c[0] == "PATCH"] == ["/record-reviews/thermo/2"]
     assert [d["record_type"] for d in done["approved"]] == ["thermo"]
     assert done["already_rejected"] == [{"record_type": "transition_state", "record_ref": "ts_a"}]
+    assert done["left_unapproved"] == []
 
 
-def _aec_case(extra_rows: int = 0):
-    """Three named records and ``5`` applied energy corrections, which have no public ref."""
-    plan = {"would_approve": [{"record_type": "thermo", "record_ref": "thm_b"}] + [
-        {"record_type": "applied_energy_correction", "record_ref": None}] * 5, "would_refuse": []}
+def test_a_blocked_record_that_is_not_rejected_stops_the_build(curation):
+    plan = {"would_approve": [], "would_refuse": [], "blocking_records": [_blocked("thermo", "thm_b", "under_review")]}
+    rows = [{"record_type": "thermo", "record_id": 2, "record_public_ref": "thm_b", "status": "under_review"}]
+    server = _Server(pending=[], approve={}, plan=plan, rows=rows)
+    with pytest.raises(RuntimeError, match="thm_b"):
+        curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
+    assert not [c for c in server.calls if c[0] == "PATCH"]
+
+
+def test_a_record_the_plan_blocks_as_a_self_approval_stops_the_build_before_any_approval(curation):
+    plan, rows = _aec_case(blocked=1)
+    plan["blocking_records"] = [_blocked("thermo", "thm_x", "not_reviewed", "record_self_approval")]
+    server = _Server(pending=[], approve={}, plan=plan, rows=rows)
+    with pytest.raises(RuntimeError, match="record_self_approval"):
+        curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
+    assert not [c for c in server.calls if c[0] == "PATCH"]
+
+
+def _aec_case(extra_rows: int = 0, blocked: int = 0):
+    """One named record and 5 applied energy corrections, which have no public ref; ``blocked`` of them rest on a rejected
+    identity record, so the plan lists them as blocking and not as ones it would approve."""
+    entry = {"record_type": "applied_energy_correction", "record_ref": None}
+    rejected = [{"record_type": "transition_state_entry", "record_ref": "tse_a"}]
+    plan = {
+        "would_approve": [{"record_type": "thermo", "record_ref": "thm_b"}] + [dict(entry) for _ in range(5 - blocked)],
+        "would_refuse": [],
+        "blocking_records": [
+            _blocked("applied_energy_correction", None, "not_reviewed", "identity_record_rejected", rejected)
+            for _ in range(blocked)
+        ],
+    }
     rows = [{"record_type": "thermo", "record_id": 2, "record_public_ref": "thm_b", "status": "not_reviewed"}] + [
         {"record_type": "applied_energy_correction", "record_id": 140 + i, "record_public_ref": None, "status": "not_reviewed"}
         for i in range(5 + extra_rows)
@@ -235,7 +268,7 @@ def test_a_patch_that_changes_no_row_stops_the_build(curation):
 
 
 def test_a_record_resting_on_a_rejected_identity_is_left_unapproved_and_listed(curation):
-    plan, rows = _aec_case()
+    plan, rows = _aec_case(blocked=1)
     server = _Server(pending=[], approve={}, plan=plan, rows=rows, refuse={("applied_energy_correction", 144)})
 
     done = curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
@@ -245,6 +278,32 @@ def test_a_record_resting_on_a_rejected_identity_is_left_unapproved_and_listed(c
         {"record_type": "applied_energy_correction", "record_ref": None, "reason": "identity_record_rejected"}
     ]
     assert {r["record_id"]: r["status"] for r in server.rows if r["record_type"] == "applied_energy_correction"}[144] == "not_reviewed"
+    assert {r["status"] for r in server.rows if r["record_id"] != 144} == {"approved"}
+
+
+def test_the_row_the_server_refuses_is_found_among_the_unnamed_rows_whichever_it_is(curation):
+    plan, rows = _aec_case(blocked=1)
+    server = _Server(pending=[], approve={}, plan=plan, rows=rows, refuse={("applied_energy_correction", 140)})
+
+    done = curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
+
+    assert [d["record_id"] for d in done["approved"] if d["record_type"] == "applied_energy_correction"] == [141, 142, 143, 144]
+    assert len(done["left_unapproved"]) == 1
+    assert {r["record_id"]: r["status"] for r in server.rows if r["record_type"] == "applied_energy_correction"}[140] == "not_reviewed"
+
+
+def test_a_refusal_of_a_record_the_plan_did_not_block_stops_the_build(curation):
+    plan, rows = _aec_case()
+    server = _Server(pending=[], approve={}, plan=plan, rows=rows, refuse={("applied_energy_correction", 142)})
+    with pytest.raises(RuntimeError, match="409"):
+        curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
+
+
+def test_a_plan_that_blocks_a_record_the_server_then_approves_stops_the_build(curation):
+    plan, rows = _aec_case(blocked=1)
+    server = _Server(pending=[], approve={}, plan=plan, rows=rows)
+    with pytest.raises(RuntimeError, match="identity_record_rejected"):
+        curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
 
 
 def test_any_other_refusal_of_a_record_approval_stops_the_build(curation):

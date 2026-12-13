@@ -2,27 +2,27 @@
 
 [tckdb]
 repository = "https://github.com/TCKDB/TCKDB.git"
-commit = "fa0d7ad45a64dc4e7ebb91f2410f32eac06be459"
+commit = "ba393b459ba4efeb4d4c5acaa3f35b52c27ae1f3"
 # Empty: this is a commit pin, not a release. The saved image is then named by its sha tag.
 tag = ""
-image = "laxzal/tckdb-api:sha-fa0d7ad45a64dc4e7ebb91f2410f32eac06be459"
-image_digest = "sha256:8642de73b405d9fbb23f51730618ff2e19b8863079d5fa94dd44a076bdfd3fa0"
-image_version_tag = "laxzal/tckdb-api:sha-fa0d7ad45a64dc4e7ebb91f2410f32eac06be459"
-image_version_tag_digest = "sha256:8642de73b405d9fbb23f51730618ff2e19b8863079d5fa94dd44a076bdfd3fa0"
+image = "laxzal/tckdb-api:sha-ba393b459ba4efeb4d4c5acaa3f35b52c27ae1f3"
+image_digest = "sha256:9dab8637e574d3ef1d995f4c29bf3e4e047f135999cd9cc2331393bb72663be2"
+image_version_tag = "laxzal/tckdb-api:sha-ba393b459ba4efeb4d4c5acaa3f35b52c27ae1f3"
+image_version_tag_digest = "sha256:9dab8637e574d3ef1d995f4c29bf3e4e047f135999cd9cc2331393bb72663be2"
 
 # The platform images behind image_digest (a multi-platform index): manifest and config digests per platform.
 [tckdb.image_platforms."linux/amd64"]
-manifest = "sha256:091f59ae9e58b1f1667b5abebcd3464cafc99ba3901e450e9419b672ddeb6353"
-config = "sha256:361ff43a551d6c4ab072037147505d8866beab58b22c898770c2f47e6dcae9cc"
+manifest = "sha256:17233a716f3a9f5db115306fc18419ed3facec689f36b064a3705becd6b6a6fd"
+config = "sha256:50309f53f17530bd4675f1fe2aac5c4796db182fcd0d93a9d527691635ac6644"
 
 [tckdb.image_platforms."linux/arm64"]
-manifest = "sha256:f38ef8df79810b1b4365f0d49cabe47dbe17cf680da3e8438c7bc303c493aca3"
-config = "sha256:18cbefcdb033d8d5a57a98669eec24fd0fbbe9f51d8c0f8ff69cce3ded37d3e4"
+manifest = "sha256:47e8cbaf730ce8e8821b05a1b8da3c4bef3e00a96227418a6e83d15958096fc5"
+config = "sha256:a73e4385d7f0316ddcb61cdcae923228c106b2f7d8a606ae711721933eb1a582"
 
 # Package versions declared by the pinned TCKDB commit.
 [tckdb.packages]
-tckdb-client = "0.264.0"
-tckdb-schemas = "0.207.13"
+tckdb-client = "0.270.0"
+tckdb-schemas = "0.209.0"
 
 # The CHEMKIN and QCSchema adapters (snapshot build and unit tests) and the ARC adapter (the build's ARC source).
 [tckdb_adapters]
