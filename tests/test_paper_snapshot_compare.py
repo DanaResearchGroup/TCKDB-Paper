@@ -210,12 +210,14 @@ def test_a_regeneration_without_the_chemkin_export_passes_only_when_told(compare
 # --- the approval sample is drawn by a seed that differs between builds -------------------------------------------
 
 
-def _sampled(sample_id: int, record_id: int, *, reason: str = "unflagged_sample", ref: str | None = None) -> dict:
+def _sampled(
+    sample_id: int, record_id: int, *, reason: str = "unflagged_sample", ref: str | None = None, kind: str = "calculation"
+) -> dict:
     return {
         "record_type": "row",
         "table": "submission_approval_sample_record",
         "values": {
-            "id": sample_id * 100 + record_id, "sample_id": sample_id, "record_type": "calculation",
+            "id": sample_id * 100 + record_id, "sample_id": sample_id, "record_type": kind,
             "record_id": record_id, "record_ref": ref or "calc_" + "a" * 26, "reason": reason, "checked_by": 5,
             "checked_at": "2026-01-01T00:00:00",
         },
@@ -254,3 +256,40 @@ def test_any_other_row_difference_still_fails_beside_a_sample_difference(compare
     other = {"record_type": "row", "table": "species", "values": {"id": 1, "smiles": "C"}}
     one, two = _pair(compare, tmp_path, [_sampled(1, 11), other], [_sampled(1, 21), {**other, "values": {"id": 1, "smiles": "CC"}}])
     assert compare.main([str(one), str(two)]) == 1
+
+
+# --- rows whose context hash covers refs and timestamps held inside the context -------------------------------------
+
+
+def _assessed(created_at: str, context_hash: str, *, outcome: str = "passed") -> dict:
+    return {
+        "record_type": "row",
+        "table": "record_machine_review",
+        "values": {
+            "id": 1,
+            "check_outcome": outcome,
+            "context_hash": context_hash,
+            "context_json": {"artifacts": [{"created_at": created_at, "note": "x", "ref": "art_" + "a" * 26}]},
+        },
+    }
+
+
+def test_a_context_hash_over_nested_timestamps_is_not_a_difference(compare, tmp_path, capsys):
+    one, two = _pair(compare, tmp_path, [_assessed("2026-01-01T00:00:00.5", "h1")], [_assessed("2026-02-02T09:09:09.1", "h2")])
+    assert compare.main([str(one), str(two)]) == 0
+    assert "RESULT: no difference" in capsys.readouterr().out
+
+
+def test_a_changed_value_beside_a_changed_context_hash_still_fails(compare, tmp_path, capsys):
+    one, two = _pair(
+        compare, tmp_path, [_assessed("2026-01-01T00:00:00.5", "h1")], [_assessed("2026-01-01T00:00:00.5", "h2", outcome="failed")]
+    )
+    assert compare.main([str(one), str(two)]) == 1
+    assert "record_machine_review" in capsys.readouterr().out
+
+
+def test_the_record_types_an_approval_sample_drew_may_differ(compare, tmp_path, capsys):
+    one, two = _pair(
+        compare, tmp_path, [_sampled(1, 11), _sampled(1, 12)], [_sampled(1, 21, kind="thermo"), _sampled(1, 22, kind="species_entry")]
+    )
+    assert compare.main([str(one), str(two)]) == 0
