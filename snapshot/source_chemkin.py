@@ -96,8 +96,8 @@ def literature_record(client: Any, literature: dict[str, Any] | None, reactant_s
     """Return what the instance stored for the cited DOI, read by the ref on a deposited kinetics record; raise on any failure."""
     if not literature or not literature.get("doi"):
         return {"literature_supplied": False}
-    found = client.search_kinetics(reactants=[reactant_smiles], limit=1)
-    ref = _find_key(found.get("records") or [], "literature_ref")
+    found = client.search_kinetics(reactants=[reactant_smiles], limit=1, include_reference=True)
+    ref = _find_key([*(found.get("records") or []), *(found.get("reference_records") or [])], "literature_ref")
     if not ref:
         raise RuntimeError("the deposited kinetics records carry no literature ref although a DOI was supplied")
     detail = client.get_literature(ref, include=["authors"])
