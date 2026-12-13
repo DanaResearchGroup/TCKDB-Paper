@@ -1,0 +1,132 @@
+{
+  "cN2H2": {
+    "scientific_origin": "computed",
+    "note": "Lennard-Jones parameters computed with the OneDMin method for collisions with N2 (Arkane input comment: OneDMinN2). The cited paper describes the method.",
+    "literature": {
+      "kind": "article",
+      "title": "Lennard–Jones parameters for combustion and chemical kinetics modeling from full-dimensional intermolecular potentials",
+      "journal": "Combustion and Flame",
+      "year": 2014,
+      "volume": "161",
+      "pages": "101-110",
+      "doi": "10.1016/j.combustflame.2013.08.004"
+    }
+  },
+  "tN2H2": {
+    "scientific_origin": "computed",
+    "note": "Lennard-Jones parameters computed with the OneDMin method for collisions with N2 (Arkane input comment: OneDMinN2). The cited paper describes the method.",
+    "literature": {
+      "kind": "article",
+      "title": "Lennard–Jones parameters for combustion and chemical kinetics modeling from full-dimensional intermolecular potentials",
+      "journal": "Combustion and Flame",
+      "year": 2014,
+      "volume": "161",
+      "pages": "101-110",
+      "doi": "10.1016/j.combustflame.2013.08.004"
+    }
+  },
+  "H2NN": {
+    "scientific_origin": "computed",
+    "note": "Lennard-Jones parameters computed with the OneDMin method for collisions with N2 (Arkane input comment: OneDMinN2). The cited paper describes the method.",
+    "literature": {
+      "kind": "article",
+      "title": "Lennard–Jones parameters for combustion and chemical kinetics modeling from full-dimensional intermolecular potentials",
+      "journal": "Combustion and Flame",
+      "year": 2014,
+      "volume": "161",
+      "pages": "101-110",
+      "doi": "10.1016/j.combustflame.2013.08.004"
+    }
+  },
+  "N2H3": {
+    "scientific_origin": "computed",
+    "note": "Lennard-Jones parameters computed with the OneDMin method for collisions with N2 (Arkane input comment: OneDMinN2). The cited paper describes the method.",
+    "literature": {
+      "kind": "article",
+      "title": "Lennard–Jones parameters for combustion and chemical kinetics modeling from full-dimensional intermolecular potentials",
+      "journal": "Combustion and Flame",
+      "year": 2014,
+      "volume": "161",
+      "pages": "101-110",
+      "doi": "10.1016/j.combustflame.2013.08.004"
+    }
+  },
+  "NNH": {
+    "scientific_origin": "computed",
+    "note": "Lennard-Jones parameters computed with the OneDMin method for collisions with N2 (Arkane input comment: OneDMinN2). The cited paper describes the method.",
+    "literature": {
+      "kind": "article",
+      "title": "Lennard–Jones parameters for combustion and chemical kinetics modeling from full-dimensional intermolecular potentials",
+      "journal": "Combustion and Flame",
+      "year": 2014,
+      "volume": "161",
+      "pages": "101-110",
+      "doi": "10.1016/j.combustflame.2013.08.004"
+    }
+  },
+  "NH3N": {
+    "scientific_origin": "estimated",
+    "note": "The Lennard-Jones parameters of N2H3, used unchanged for NH3N (Arkane input comment: OneDMinN2, from N2H3); not computed for NH3N. The cited paper describes the method behind the N2H3 values.",
+    "literature": {
+      "kind": "article",
+      "title": "Lennard–Jones parameters for combustion and chemical kinetics modeling from full-dimensional intermolecular potentials",
+      "journal": "Combustion and Flame",
+      "year": 2014,
+      "volume": "161",
+      "pages": "101-110",
+      "doi": "10.1016/j.combustflame.2013.08.004"
+    }
+  },
+  "H2": {
+    "scientific_origin": "estimated",
+    "note": "Lennard-Jones parameters from the transport data of the NOx2018 mechanism (Arkane input comment: NOx2018).",
+    "literature": {
+      "kind": "article",
+      "title": "Modeling nitrogen chemistry in combustion",
+      "journal": "Progress in Energy and Combustion Science",
+      "year": 2018,
+      "volume": "67",
+      "pages": "31-68",
+      "doi": "10.1016/j.pecs.2018.01.002"
+    }
+  },
+  "H": {
+    "scientific_origin": "estimated",
+    "note": "Lennard-Jones parameters from the transport data of the NOx2018 mechanism (Arkane input comment: NOx2018).",
+    "literature": {
+      "kind": "article",
+      "title": "Modeling nitrogen chemistry in combustion",
+      "journal": "Progress in Energy and Combustion Science",
+      "year": 2018,
+      "volume": "67",
+      "pages": "31-68",
+      "doi": "10.1016/j.pecs.2018.01.002"
+    }
+  },
+  "NH2": {
+    "scientific_origin": "estimated",
+    "note": "Lennard-Jones parameters from the transport data of the NOx2018 mechanism (Arkane input comment: NOx2018).",
+    "literature": {
+      "kind": "article",
+      "title": "Modeling nitrogen chemistry in combustion",
+      "journal": "Progress in Energy and Combustion Science",
+      "year": 2018,
+      "volume": "67",
+      "pages": "31-68",
+      "doi": "10.1016/j.pecs.2018.01.002"
+    }
+  },
+  "NH": {
+    "scientific_origin": "estimated",
+    "note": "Lennard-Jones parameters from the transport data of the NOx2018 mechanism (Arkane input comment: NOx2018).",
+    "literature": {
+      "kind": "article",
+      "title": "Modeling nitrogen chemistry in combustion",
+      "journal": "Progress in Energy and Combustion Science",
+      "year": 2018,
+      "volume": "67",
+      "pages": "31-68",
+      "doi": "10.1016/j.pecs.2018.01.002"
+    }
+  }
+}
