@@ -118,8 +118,8 @@ only when neither is present.
 set -euo pipefail
 
 # 1. The image: load the deposited file (check its SHA-256 first), or pull the pinned digest on another platform.
-sha256sum tckdb-api-sha-fa0d7ad45a64dc4e7ebb91f2410f32eac06be459.tar.gz   # = build_record.json exports.image.sha256
-docker load -i tckdb-api-sha-fa0d7ad45a64dc4e7ebb91f2410f32eac06be459.tar.gz   # "Loaded image: laxzal/tckdb-api:sha-fa0d7ad45a64dc4e7ebb91f2410f32eac06be459"
+sha256sum tckdb-api-sha-ba393b459ba4efeb4d4c5acaa3f35b52c27ae1f3.tar.gz   # = build_record.json exports.image.sha256
+docker load -i tckdb-api-sha-ba393b459ba4efeb4d4c5acaa3f35b52c27ae1f3.tar.gz   # "Loaded image: laxzal/tckdb-api:sha-ba393b459ba4efeb4d4c5acaa3f35b52c27ae1f3"
 # docker pull laxzal/tckdb-api@sha256:8642de73b405d9fbb23f51730618ff2e19b8863079d5fa94dd44a076bdfd3fa0
 IMAGE=$(python3 snapshot/image.py)          # the local pinned copy; no pull when one is present
 
