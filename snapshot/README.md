@@ -41,6 +41,12 @@ names, by digest; every TCKDB tool the build calls (`tckdb_archive.py`, `bootstr
   - Route: the PDep ingester (`tckdb/backend/scripts/pdep_ingestion`, `network_only=True`) builds one
     `NetworkPDepUploadRequest` from `input.py`, `output.py` and `supporting_information.csv`, posted to
     `/uploads/networks/pdep` with the paper as its `literature`.
+  - Output logs: `data_root` names the directory the run's relative file names resolve under. The ingester runs with
+    `include_artifacts=True`, so each electronic-structure output log it finds there is attached to its calculation
+    (`build_report.json`, `pdep_network.output_logs` and `pdep_network.ingestion`: attachments, distinct files, data files
+    read from the data root, the run's follow-ups). A build without `data_root` stops.
+  - Transport: the optional `transport_sources` file declares transport data; the species with no declaration are listed
+    in `pdep_network.ingestion` (`transport_undeclared`).
   - Deposited: 11 species, 5 transition states with geometry (TS7 has none in the run and enters only its
     micro-reaction), 6 micro-reactions, 7 states, 21 channels with their Chebyshev fits.
   - Not deposited: `N` and `NH3`, which `input.py` declares but no isomer, reactant channel, reaction or bath gas names;
@@ -208,7 +214,21 @@ the build script wrote it for a demonstration and that it is not an independent 
 block of the sources file.
 
 - **Approval.** Every pending submission is approved with `POST /submissions/{id}/approve`, paged to the end, except the
-  caught-error run's submission. The build stops if an approval fails or anything else is still pending.
+  caught-error run's submission. An approval needs the submission's records checked and its sources approved first:
+  - a `submission_review_incomplete` answer is followed by a check of every record in the approval's sample (records of
+    the artifact kind are not checked), then the approval is asked again;
+  - a submission with no record that can be approved (the CHEMKIN deposit's estimated rates and thermo have no
+    calculation behind them, so the server refuses them) stays pending, and is listed in `build_record.json`
+    (`approval.nothing_approvable`);
+  - the approval sample is drawn with a seed made from the submission's random ref, so two builds check different
+    records; `compare.py` compares them by count, reason and checker, and reports how many records the two share;
+  - the build stops if an approval fails for any other reason, or if anything else is still pending.
+- **The reference tier.** A record with no calculation behind it is reference tier. Reads, selections and exports leave
+  it out unless asked (`include_reference`); the read-back asks for it where the corpus holds such records (the CHEMKIN
+  deposit, the N2H3 network if its solve is reference tier) and states it in its output.
+- **Masked logs.** The server stores a Gaussian output log with its timing values replaced, so the stored file's digest
+  is not the local file's. The read-back compares the artifact's `original_sha256` (set when `masking_rule` is) with the
+  local file and downloads the object by its stored digest.
 - **The caught error** (`curation.caught_error`): one ARC run whose transition state is wrong.
   - A structure-evidence finding on the transition state's optimised geometry (`POST /curation/structure-evidence-findings`),
     citing its frequency calculation.
