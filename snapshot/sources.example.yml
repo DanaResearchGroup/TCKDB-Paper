@@ -92,8 +92,9 @@ sources:
   # must hold the Arkane run's input.py, output.py and supporting_information.csv. data_root is the directory the run's
   # relative file names (the electronic-structure output logs, the statmech data files) resolve under; the build attaches
   # the output logs it finds there to the network's calculations. transport_sources is an optional file declaring the
-  # species' transport data (the committed snapshot/n2h3_transport_sources.json declares those of the N2H3 network); a species
-  # with no declaration is deposited with no transport record.
+  # species' transport data and, under energy_transfer, the origin of the network's energy-transfer model (the committed
+  # snapshot/n2h3_transport_sources.json declares both for the N2H3 network); a species with no declaration is deposited
+  # with no transport record.
   # pdep_network:
   #   enabled: true
   #   arkane_dir: /path/to/Final_Final_CCSDT_F12_Aug_F12
