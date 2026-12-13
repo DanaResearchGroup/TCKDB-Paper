@@ -167,11 +167,21 @@ def single_point_energy_agreement(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def build(root: Path, data_root: Path | None = None, transport_sources: Path | None = None) -> dict[str, Any]:
-    from scripts.pdep_ingestion.builder import build_network_pdep_payload, load_transport_declaration
+    from scripts.pdep_ingestion.builder import (
+        build_network_pdep_payload,
+        load_energy_transfer_declaration,
+        load_transport_declaration,
+    )
 
     declaration = load_transport_declaration(transport_sources) if transport_sources else None
+    energy_transfer = load_energy_transfer_declaration(transport_sources) if transport_sources else None
     payload, gap = build_network_pdep_payload(
-        root, include_artifacts=True, network_only=True, data_root=data_root, transport_declaration=declaration
+        root,
+        include_artifacts=True,
+        network_only=True,
+        data_root=data_root,
+        transport_declaration=declaration,
+        energy_transfer_declaration=energy_transfer,
     )
     ingestion = {
         "species_built": gap.species_built,
@@ -190,6 +200,7 @@ def build(root: Path, data_root: Path | None = None, transport_sources: Path | N
         "unstorable_fields": gap.unstorable_fields,
         "transport_declared": gap.transport_declared,
         "transport_undeclared": gap.transport_undeclared,
+        "energy_transfer_origin_declared": gap.energy_transfer_origin_declared,
         "data_files_from_data_root": gap.data_files_from_data_root,
         "followups": gap.followups,
         **output_log_counts(payload),
