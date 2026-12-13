@@ -59,8 +59,9 @@ class _Response:
 class _Server:
     """Answers the routes ``approve_all`` and the plan-ordered approval use, and records every call."""
 
-    def __init__(self, *, pending, approve, reviews=None, plan=None) -> None:
+    def __init__(self, *, pending, approve, reviews=None, plan=None, rows=None, patch_changes_row=True) -> None:
         self.pending, self.approve_answers, self.reviews, self.plan = list(pending), approve, reviews or {}, plan
+        self.rows, self.patch_changes_row = rows, patch_changes_row
         self.calls: list[tuple[str, str]] = []
 
     def _record(self, method, path):
@@ -72,12 +73,19 @@ class _Server:
             rows, self.pending_served = (self.pending, True) if not (params or {}).get("offset") else ([], True)
             return rows
         if path == "/record-reviews" and method == "GET":
+            if self.rows is not None:
+                return [dict(r) for r in self.rows] if not params.get("skip") else []
             return self.reviews.get(params["submission_id"], []) if not params.get("skip") else []
         if path.endswith("/check"):
             return {"checked_by": 1}
         if path.endswith("/approval-plan"):
             return self.plan
         if method == "PATCH":
+            if self.rows is not None and self.patch_changes_row:
+                _, _, kind, rid = path.split("/")
+                for row in self.rows:
+                    if row["record_type"] == kind and row["record_id"] == int(rid):
+                        row["status"] = json["status"]
             return {"status": json["status"], "record_public_ref": path.rsplit("/", 1)[-1]}
         raise AssertionError((method, path))
 
@@ -158,9 +166,9 @@ def test_records_are_approved_one_by_one_in_the_order_the_plan_gives(curation):
         {"record_type": "thermo", "record_id": 2, "record_public_ref": "thm_b", "status": "not_reviewed"},
         {"record_type": "calculation", "record_id": 9, "record_public_ref": "calc_z", "status": "rejected"},
     ]
-    server = _Server(pending=[], approve={}, plan=plan)
+    server = _Server(pending=[], approve={}, plan=plan, rows=rows)
 
-    done = curation.approve_in_plan_order(server, 7, rows, "ok")
+    done = curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
 
     patches = [c[1] for c in server.calls if c[0] == "PATCH"]
     assert patches == ["/record-reviews/calculation/1", "/record-reviews/thermo/2", "/record-reviews/kinetics/3"]
@@ -177,10 +185,48 @@ def test_a_record_the_plan_lists_but_the_curator_rejected_is_not_approved(curati
         {"record_type": "transition_state", "record_id": 23, "record_public_ref": "ts_a", "status": "rejected"},
         {"record_type": "thermo", "record_id": 2, "record_public_ref": "thm_b", "status": "not_reviewed"},
     ]
-    server = _Server(pending=[], approve={}, plan=plan)
+    server = _Server(pending=[], approve={}, plan=plan, rows=rows)
 
-    done = curation.approve_in_plan_order(server, 7, rows, "ok")
+    done = curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
 
     assert [c[1] for c in server.calls if c[0] == "PATCH"] == ["/record-reviews/thermo/2"]
     assert [d["record_type"] for d in done["approved"]] == ["thermo"]
     assert done["already_rejected"] == [{"record_type": "transition_state", "record_ref": "ts_a"}]
+
+
+def _aec_case(extra_rows: int = 0):
+    """Three named records and ``5`` applied energy corrections, which have no public ref."""
+    plan = {"would_approve": [{"record_type": "thermo", "record_ref": "thm_b"}] + [
+        {"record_type": "applied_energy_correction", "record_ref": None}] * 5, "would_refuse": []}
+    rows = [{"record_type": "thermo", "record_id": 2, "record_public_ref": "thm_b", "status": "not_reviewed"}] + [
+        {"record_type": "applied_energy_correction", "record_id": 140 + i, "record_public_ref": None, "status": "not_reviewed"}
+        for i in range(5 + extra_rows)
+    ]
+    return plan, rows
+
+
+def test_records_without_a_public_ref_are_approved_each_on_its_own_row(curation):
+    plan, rows = _aec_case()
+    server = _Server(pending=[], approve={}, plan=plan, rows=rows)
+
+    done = curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
+
+    patches = [c[1] for c in server.calls if c[0] == "PATCH"]
+    assert patches[1:] == [f"/record-reviews/applied_energy_correction/{140 + i}" for i in range(5)]
+    assert len(set(patches)) == 6 and len(done["approved"]) == 6
+    assert {r["status"] for r in server.rows} == {"approved"}
+
+
+def test_unnamed_plan_entries_that_do_not_match_the_unnamed_rows_stop_the_build(curation):
+    plan, rows = _aec_case(extra_rows=1)
+    server = _Server(pending=[], approve={}, plan=plan, rows=rows)
+    with pytest.raises(RuntimeError, match="5 unnamed applied_energy_correction"):
+        curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
+    assert not [c for c in server.calls if c[0] == "PATCH"]
+
+
+def test_a_patch_that_changes_no_row_stops_the_build(curation):
+    plan, rows = _aec_case()
+    server = _Server(pending=[], approve={}, plan=plan, rows=rows, patch_changes_row=False)
+    with pytest.raises(RuntimeError, match="row\\(s\\) changed status"):
+        curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")

@@ -106,15 +106,23 @@ def chebyshev_k_at_readback_point(payload: dict[str, Any]) -> list[float]:
     )
 
 
+def _output_logs(node: Any) -> list[dict[str, Any]]:
+    """Every output-log artifact anywhere in the payload (calculations, scans, rotors), found by walking it."""
+    found: list[dict[str, Any]] = []
+    if isinstance(node, dict):
+        if node.get("kind") == "output_log" and "sha256" in node:
+            found.append(node)
+        for value in node.values():
+            found += _output_logs(value)
+    elif isinstance(node, list):
+        for value in node:
+            found += _output_logs(value)
+    return found
+
+
 def output_log_counts(payload: dict[str, Any]) -> dict[str, int]:
     """How many output-log attachments the request carries, and how many distinct files (by SHA-256) they are."""
-    attached = [
-        artifact
-        for entity in (*payload.get("species", []), *payload.get("transition_states", []))
-        for calculation in entity.get("calculations", [])
-        for artifact in calculation.get("artifacts", [])
-        if artifact.get("kind") == "output_log"
-    ]
+    attached = _output_logs(payload)
     return {"output_log_attachments": len(attached), "distinct_output_log_files": len({a["sha256"] for a in attached})}
 
 

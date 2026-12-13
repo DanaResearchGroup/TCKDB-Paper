@@ -219,7 +219,47 @@ def _set_review(curator: Curator, row: dict[str, Any], status: str, note: str) -
     body = curator.ok(
         "PATCH", f"/record-reviews/{row['record_type']}/{row['record_id']}", json={"status": status, "note": note}
     )
-    return {"record_type": row["record_type"], "record_ref": body.get("record_public_ref"), "status": body["status"]}
+    return {
+        "record_type": row["record_type"], "record_id": row["record_id"],
+        "record_ref": body.get("record_public_ref"), "status": body["status"],
+    }
+
+
+def _plan_rows(plan_entries: list[dict[str, Any]], rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Match each plan entry to its own review row, in plan order.
+
+    A record with a public ref is matched by (record type, ref). A record with none (an applied energy correction)
+    cannot be told from its siblings by the plan, so the entries of that type take the type's unnamed, unreviewed,
+    unrejected rows in id order, and the numbers must agree. No row is used twice.
+    """
+    named = {(row["record_type"], row.get("record_public_ref")): row for row in rows if row.get("record_public_ref")}
+    unnamed: dict[str, list[dict[str, Any]]] = {}
+    for row in sorted(rows, key=lambda r: r["record_id"]):
+        if not row.get("record_public_ref") and row.get("status") not in ("approved", "rejected"):
+            unnamed.setdefault(row["record_type"], []).append(row)
+    wanted = Counter(
+        str(getattr(e["record_type"], "value", e["record_type"])) for e in plan_entries if not e.get("record_ref")
+    )
+    for kind, count in wanted.items():
+        if len(unnamed.get(kind, [])) != count:
+            raise RuntimeError(
+                f"curation: the approval plan lists {count} unnamed {kind} record(s) and the submission has "
+                f"{len(unnamed.get(kind, []))} to review"
+            )
+    matched: list[dict[str, Any]] = []
+    for entry in plan_entries:
+        kind = str(getattr(entry["record_type"], "value", entry["record_type"]))
+        if entry.get("record_ref"):
+            row = named.get((kind, entry["record_ref"]))
+            if row is None:
+                raise RuntimeError(f"curation: the approval plan lists {entry['record_ref']}, which has no review row")
+        else:
+            row = unnamed[kind].pop(0)
+        matched.append(row)
+    keys = [(r["record_type"], r["record_id"]) for r in matched]
+    if len(set(keys)) != len(keys):
+        raise RuntimeError("curation: two entries of the approval plan matched the same review row")
+    return matched
 
 
 def approve_in_plan_order(curator: Curator, submission_id: int, rows: list[dict[str, Any]], note: str) -> dict[str, Any]:
@@ -227,16 +267,13 @@ def approve_in_plan_order(curator: Curator, submission_id: int, rows: list[dict[
 
     ``rows`` are the submission's review rows. The plan is read after any rejection, so a record resting on a rejected
     one is not in it; each record the plan leaves out is returned with its reason, and one the curator already rejected
-    (``rows`` read after the rejections) is listed and not approved.
+    (``rows`` read after the rejections) is listed and not approved. The rows are read again afterwards: every row
+    patched must now be approved, and no other row may have changed.
     """
     plan = curator.ok("GET", f"/submissions/{submission_id}/approval-plan")
-    by_ref = {row.get("record_public_ref"): row for row in rows}
     approved = []
     already_rejected = []
-    for entry in plan["would_approve"]:
-        row = by_ref.get(entry["record_ref"])
-        if row is None:
-            raise RuntimeError(f"curation: the approval plan lists {entry['record_ref']}, which has no review row")
+    for entry, row in zip(plan["would_approve"], _plan_rows(plan["would_approve"], rows)):
         if row.get("status") == "rejected":
             already_rejected.append({"record_type": row["record_type"], "record_ref": entry["record_ref"]})
             continue
@@ -245,6 +282,18 @@ def approve_in_plan_order(curator: Curator, submission_id: int, rows: list[dict[
         {"record_type": str(getattr(w["record_type"], "value", w["record_type"])), "record_ref": w.get("record_ref"), "reason": w["reason"]}
         for w in plan.get("would_refuse") or []
     ]
+    before = {(r["record_type"], r["record_id"]): r.get("status") for r in rows}
+    after = {
+        (r["record_type"], r["record_id"]): r.get("status")
+        for r in _submission_reviews(curator, submission_id) if r["record_type"] != "artifact"
+    }
+    patched = {(a["record_type"], a["record_id"]) for a in approved}
+    changed = {key for key, status in after.items() if before.get(key) != status}
+    if len(patched) != len(approved) or changed != patched or any(after[key] != "approved" for key in patched):
+        raise RuntimeError(
+            f"curation: {len(approved)} approval(s) made, {len(patched)} distinct row(s) patched, "
+            f"{len(changed)} row(s) changed status"
+        )
     return {"approved": approved, "left_unapproved": left, "already_rejected": already_rejected}
 
 

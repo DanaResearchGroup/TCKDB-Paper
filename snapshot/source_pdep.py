@@ -65,12 +65,12 @@ def validate(cfg: dict[str, Any]) -> list[str]:
 
 
 def describe_inputs(cfg: dict[str, Any]) -> dict[str, Any]:
-    """Return the count and digest of the run files the ingester reads, of every file under the data root, and of the
-    transport declaration."""
+    """Return the count and digest of the run files the ingester reads, of every file under the data root (the logs the
+    ingester does not use are in it too), and of the transport declaration."""
     root = Path(cfg["arkane_dir"]).expanduser()
     described = digest_files(root, [root / name for name in READ_FILES if (root / name).is_file()])
     data_root = Path(cfg["data_root"]).expanduser()
-    described["data_root"] = digest_files(data_root, [p for p in data_root.rglob("*") if p.is_file()])
+    described["every_file_under_the_data_root"] = digest_files(data_root, [p for p in data_root.rglob("*") if p.is_file()])
     if cfg.get("transport_sources"):
         declaration = Path(cfg["transport_sources"]).expanduser()
         described["transport_sources"] = digest_files(declaration.parent, [declaration])

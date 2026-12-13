@@ -117,6 +117,16 @@ def test_the_payload_attaches_the_logs_found_under_the_data_root(modules):
     assert all(a["kind"] == "output_log" and "/" not in a["filename"] for a in attached)
 
 
+def test_the_log_count_includes_a_scan_log_carried_outside_the_calculations_list(modules):
+    log = {"kind": "output_log", "sha256": "a" * 64, "filename": "freq.out"}
+    scan = {"kind": "output_log", "sha256": "b" * 64, "filename": "scan.out"}
+    payload = {
+        "species": [{"calculations": [{"artifacts": [log, dict(log)]}], "statmech": {"rotors": [{"scan": {"artifacts": [scan]}}]}}],
+        "transition_states": [],
+    }
+    assert modules.pdep_payload.output_log_counts(payload) == {"output_log_attachments": 3, "distinct_output_log_files": 2}
+
+
 def test_without_a_data_root_the_payload_attaches_no_logs(modules):
     built = modules.pdep_payload.build(RUN)
     assert built["ingestion"]["output_log_attachments"] == 0
