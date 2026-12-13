@@ -82,7 +82,9 @@ EXPECTED_OUTPUTS = (
 )
 
 #: Config keys holding local paths or host names; omitted from ``build_record.json``.
-PATH_KEYS = frozenset({"root", "fixture_dir", "adapter_path", "arc_path", "runs_root", "arkane_dir", "recorded_hosts"})
+PATH_KEYS = frozenset(
+    {"root", "fixture_dir", "adapter_path", "arc_path", "runs_root", "arkane_dir", "data_root", "transport_sources", "recorded_hosts"}
+)
 TOP_LEVEL_KEYS = frozenset(
     {"instance", "adapter_path", "sources", "accounts", "expected_outputs", "curation", "chemkin_export"}
 )

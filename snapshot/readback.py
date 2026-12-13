@@ -43,6 +43,7 @@ import yaml  # noqa: E402
 
 import image  # noqa: E402
 import source_e2  # noqa: E402
+import source_pdep  # noqa: E402
 from common import Session, adapter_package_paths  # noqa: E402
 
 
@@ -146,13 +147,8 @@ def check_arc(client, cfg: dict[str, Any]) -> dict[str, Any]:
 
 def check_pdep(client, cfg: dict[str, Any]) -> dict[str, Any]:
     # The request and the expected k are built in the pinned image, by TCKDB's own ingester and evaluator.
-    root = Path(cfg["arkane_dir"]).expanduser().resolve()
-    built = json.loads(
-        image.run(
-            ["python", "-m", "snapshot.pdep_payload", "/arkane"], {},
-            mounts={root: "/arkane"}, adapters=image.context["adapters"],
-        ).stdout
-    )
+    argv, mounts = source_pdep.payload_command(cfg)
+    built = json.loads(image.run(argv, {}, mounts=mounts, adapters=image.context["adapters"]).stdout)
     payload, expected = built["payload"], built["chebyshev_k_at_readback_point"]
     temperature, pressure = 1000.0, 1.0
     network = client.search_networks(has_chebyshev=True, limit=50)["records"]

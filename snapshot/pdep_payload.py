@@ -1,15 +1,17 @@
 """Build the N2H3 network's upload request from an Arkane run directory, in the pinned TCKDB image.
 
-    python -m snapshot.pdep_payload /arkane
+    python -m snapshot.pdep_payload /arkane [--data-root /arkane_data] [--transport-sources /transport.json]
 
-Run by ``source_pdep.py`` and ``readback.py`` with the Arkane directory mounted read-only. Prints one JSON document:
-the ``NetworkPDepUploadRequest`` the PDep ingester (``backend/scripts/pdep_ingestion``, ``network_only=True``) builds,
-what it could not carry over, the rate of one channel at a reference point from the fit Arkane wrote to ``chem.inp``,
-and k of every Chebyshev fit of the request at the point ``readback.py`` reads the stored network at.
+Run by ``source_pdep.py`` and ``readback.py`` with the Arkane directory (and the data root) mounted read-only. Prints one
+JSON document: the ``NetworkPDepUploadRequest`` the PDep ingester (``backend/scripts/pdep_ingestion``,
+``network_only=True``, output logs attached) builds, what it could not carry over, the rate of one channel at a reference
+point from the fit Arkane wrote to ``chem.inp``, and k of every Chebyshev fit of the request at the point
+``readback.py`` reads the stored network at.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -72,20 +74,45 @@ def chebyshev_k_at_readback_point(payload: dict[str, Any]) -> list[float]:
     )
 
 
-def build(root: Path) -> dict[str, Any]:
-    from scripts.pdep_ingestion.builder import build_network_pdep_payload
+def output_log_counts(payload: dict[str, Any]) -> dict[str, int]:
+    """How many output-log attachments the request carries, and how many distinct files (by SHA-256) they are."""
+    attached = [
+        artifact
+        for entity in (*payload.get("species", []), *payload.get("transition_states", []))
+        for calculation in entity.get("calculations", [])
+        for artifact in calculation.get("artifacts", [])
+        if artifact.get("kind") == "output_log"
+    ]
+    return {"output_log_attachments": len(attached), "distinct_output_log_files": len({a["sha256"] for a in attached})}
 
-    payload, gap = build_network_pdep_payload(root, include_artifacts=False, network_only=True)
+
+def build(root: Path, data_root: Path | None = None, transport_sources: Path | None = None) -> dict[str, Any]:
+    from scripts.pdep_ingestion.builder import build_network_pdep_payload, load_transport_declaration
+
+    declaration = load_transport_declaration(transport_sources) if transport_sources else None
+    payload, gap = build_network_pdep_payload(
+        root, include_artifacts=True, network_only=True, data_root=data_root, transport_declaration=declaration
+    )
     ingestion = {
         "species_built": gap.species_built,
         "species_skipped": [list(item) for item in gap.species_skipped],
+        "species_with_statmech": gap.species_with_statmech,
         "transition_states_with_geometry": gap.ts_built,
         "transition_states_without_geometry": gap.ts_stub_no_geometry,
+        "transition_state_irc_logs": gap.ts_irc_logs,
         "rotor_treatment_unstated": gap.treatment_unstated,
         "micro_reactions": gap.micro_reactions,
         "channels_built": gap.channels_built,
         "channels_well_skipping": len(gap.channels_well_skipping),
+        "channels_unmapped": [list(item) for item in gap.channels_unmapped],
+        "channels_duplicate": [list(item) for item in gap.channels_duplicate],
+        "pdep_non_chebyshev": [list(item) for item in gap.pdep_non_chebyshev],
         "unstorable_fields": gap.unstorable_fields,
+        "transport_declared": gap.transport_declared,
+        "transport_undeclared": gap.transport_undeclared,
+        "data_files_from_data_root": gap.data_files_from_data_root,
+        "followups": gap.followups,
+        **output_log_counts(payload),
     }
     return {
         "payload": payload,
@@ -95,5 +122,15 @@ def build(root: Path) -> dict[str, Any]:
     }
 
 
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("--data-root", type=Path)
+    parser.add_argument("--transport-sources", type=Path)
+    args = parser.parse_args(argv)
+    print(json.dumps(build(args.root, args.data_root, args.transport_sources), default=str))
+    return 0
+
+
 if __name__ == "__main__":
-    print(json.dumps(build(Path(sys.argv[1])), default=str))
+    raise SystemExit(main())
