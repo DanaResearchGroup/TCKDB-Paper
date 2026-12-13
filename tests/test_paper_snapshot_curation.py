@@ -256,3 +256,66 @@ def test_any_other_refusal_of_a_record_approval_stops_the_build(curation):
     )
     with pytest.raises(RuntimeError, match="409"):
         curation.approve_in_plan_order(server, 7, [dict(r) for r in rows], "ok")
+
+
+class _ReleaseServer:
+    """Answers the routes ``cut_release`` uses with no selections; the release it opens carries ``opened_under``."""
+
+    def __init__(self, opened_under: str) -> None:
+        self.opened_under, self.bodies = opened_under, {}
+
+    def ok(self, method, path, json=None, **_):
+        self.bodies[(method, path)] = json
+        if path == "/releases/policies":
+            return {"name": json["name"]}
+        if path == "/releases":
+            return {"release_ref": "rel_x", "data_license": self.opened_under}
+        if path.endswith("/manifest"):
+            return {"verification": {"verified": True, "problems": []}}
+        raise AssertionError((method, path))
+
+    def call(self, method, path, json=None, **_):
+        self.bodies[(method, path)] = json
+        return _Response(200, {"tag": "t", "data_license": self.opened_under})
+
+
+def _release_config(**extra):
+    return {
+        "tag": "t", "title": "T", "citation_text": "c", "contact": "x@example.invalid",
+        "policy": {"name": "p", "version": "1"}, "selections": [], **extra,
+    }
+
+
+def _custody_passes(curation, monkeypatch):
+    import types
+
+    monkeypatch.setattr(
+        curation.image, "run", lambda *a, **k: types.SimpleNamespace(returncode=0, stdout="custody verified\n")
+    )
+
+
+def test_the_release_is_opened_under_the_configured_data_license(curation, monkeypatch):
+    _custody_passes(curation, monkeypatch)
+    server = _ReleaseServer("CC-BY-NC-4.0")
+
+    outcome = curation.cut_release(server, _report(curation), _release_config(data_license="CC-BY-NC-4.0"), {})
+
+    assert server.bodies[("POST", "/releases")]["data_license"] == "CC-BY-NC-4.0"
+    assert outcome["release"]["data_license"] == "CC-BY-NC-4.0"
+
+
+def test_a_release_opened_under_another_license_stops_the_build(curation, monkeypatch):
+    _custody_passes(curation, monkeypatch)
+    server = _ReleaseServer("CC-BY-4.0")
+
+    with pytest.raises(RuntimeError, match="CC-BY-NC-4.0"):
+        curation.cut_release(server, _report(curation), _release_config(data_license="CC-BY-NC-4.0"), {})
+
+
+def test_a_release_with_no_configured_license_sends_none(curation, monkeypatch):
+    _custody_passes(curation, monkeypatch)
+    server = _ReleaseServer("CC-BY-4.0")
+
+    curation.cut_release(server, _report(curation), _release_config(), {})
+
+    assert "data_license" not in server.bodies[("POST", "/releases")]
