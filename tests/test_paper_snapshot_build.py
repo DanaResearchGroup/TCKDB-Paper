@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 import sys
@@ -309,3 +310,48 @@ def test_the_snapshot_readme_lists_every_generator_the_build_runs(build):
     paragraph = text[text.index("Generators run for the snapshot") :].split("The registry's")[0]
     listed = re.findall(r"`([a-z0-9_]+)`", paragraph)
     assert [n for n in listed if n != "EXPECTED_OUTPUTS" and n != "build"] == list(build.EXPECTED_OUTPUTS)
+
+
+# --- read-back digests under upload masking -----------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def readback():
+    sys.path.insert(0, str(SNAPSHOT_DIR))
+    try:
+        import readback as module
+
+        yield module
+    finally:
+        sys.path.remove(str(SNAPSHOT_DIR))
+
+
+def _artifact(body: bytes, *, uploaded: bytes | None = None) -> dict:
+    summary = {"sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)}
+    if uploaded is not None:
+        summary.update(original_sha256=hashlib.sha256(uploaded).hexdigest(), masking_rule="gaussian_timing")
+    return summary
+
+
+def test_a_masked_artifact_matches_the_local_file_through_its_original_digest(readback):
+    local, stored = b"Job cpu time: 12.5 seconds", b"Job cpu time: 0.0 seconds"
+    artifacts = [_artifact(stored, uploaded=local), _artifact(b"plain")]
+    found = readback.check_artifact_digests(
+        artifacts, {hashlib.sha256(local).hexdigest(), hashlib.sha256(b"plain").hexdigest()},
+        lambda digest: {hashlib.sha256(stored).hexdigest(): stored, hashlib.sha256(b"plain").hexdigest(): b"plain"}[digest],
+    )
+    assert found["pass"] is True
+    assert found["masked_on_upload"] == 1 and found["uploaded_files_found"] == 2
+
+
+def test_an_artifact_whose_original_is_not_a_local_file_fails(readback):
+    stored = b"masked"
+    artifacts = [_artifact(stored, uploaded=b"something else")]
+    found = readback.check_artifact_digests(artifacts, {hashlib.sha256(b"the local file").hexdigest()}, lambda d: stored)
+    assert found["pass"] is False
+
+
+def test_a_download_that_does_not_hash_to_the_stored_digest_fails(readback):
+    artifacts = [_artifact(b"stored")]
+    found = readback.check_artifact_digests(artifacts, {hashlib.sha256(b"stored").hexdigest()}, lambda d: b"tampered")
+    assert found["pass"] is False and found["download_digest_matches_stored"] is False
