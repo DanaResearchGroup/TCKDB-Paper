@@ -58,7 +58,8 @@ names, by digest; every TCKDB tool the build calls (`tckdb_archive.py`, `bootstr
     - `NOx2018` (`H2`, `H`, `NH2`, `NH`): origin `estimated`, with Glarborg, Miller, Ruscic and Klippenstein, *Prog.
       Energy Combust. Sci.* 2018, 67, 31-68 (doi:10.1016/j.pecs.2018.01.002).
     - `N2`, the bath gas: origin `computed`, no literature, and the note `private communication (J. Jasper, Argonne)`.
-      The server stores its record like the others, with no calculation and no publication behind it.
+      The ingester adds the run's own comment on the species, so the stored note ends with `Comment in the Arkane input:
+      Jasper, ANL`. The record has no calculation and no publication behind it, so TCKDB does not approve it.
     - Not declared: `N` and `NH3`, which are not deposited as species, so their parameters are not declared either.
   - Energy transfer: the same file declares where the network's one energy-transfer model comes from, under the key
     `energy_transfer`: origin `estimated`, no literature, and the note `by analogy to N3H5, private communication
