@@ -217,15 +217,17 @@ block of the sources file.
   caught-error run's submission. An approval needs the submission's records checked and its sources approved first:
   - a `submission_review_incomplete` answer is followed by a check of every record in the approval's sample (records of
     the artifact kind are not checked), then the approval is asked again;
-  - a submission with no record that can be approved (the CHEMKIN deposit's estimated rates and thermo have no
-    calculation behind them, so the server refuses them) stays pending, and is listed in `build_record.json`
-    (`approval.nothing_approvable`);
+  - the submission's approval skips a record the server will not approve (`evidence_basis_not_approvable`: the CHEMKIN
+    deposit's estimated rates and thermo have no calculation behind them), counts it in `build_record.json`
+    (`approval.skipped_records`) and leaves it `not_reviewed`;
+  - a submission with no record that can be approved stays pending and is listed in `approval.nothing_approvable`;
   - the approval sample is drawn with a seed made from the submission's random ref, so two builds check different
     records; `compare.py` compares them by count, reason and checker, and reports how many records the two share;
   - the build stops if an approval fails for any other reason, or if anything else is still pending.
 - **The reference tier.** A record with no calculation behind it is reference tier. Reads, selections and exports leave
   it out unless asked (`include_reference`); the read-back asks for it where the corpus holds such records (the CHEMKIN
-  deposit, the N2H3 network if its solve is reference tier) and states it in its output.
+  deposit) and states in its output how many it found there. `thermo_selection_outcomes` counts the reference-tier thermo
+  records its selections leave out.
 - **Masked logs.** The server stores a Gaussian output log with its timing values replaced, so the stored file's digest
   is not the local file's. The read-back compares the artifact's `original_sha256` (set when `masking_rule` is) with the
   local file and downloads the object by its stored digest.
