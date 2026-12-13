@@ -476,3 +476,27 @@ def test_use_case_reports_the_stored_grades_of_the_rate_record_and_its_calculati
     assert by_ref[opt.public_ref]["assessment"]["grade"] == stored_opt.grade.value
     assert by_ref[freq.public_ref]["assessment"] is None
     assert grades["calculations_by_grade"]["not_assessed"] == grades["calculation_count"] - 1
+
+
+def test_network_reports_the_output_logs_stored_on_the_calculations_of_its_submission(db_session):
+    from app.db.models.common import ArtifactKind, ArtifactMaskingRule, SubmissionKind
+    from app.services.submission import create_submission, link_record
+    from tests.services.scientific_read._factories import attach_artifact
+
+    network = make_network(db_session, name="N2H3")
+    entry = make_species_entry(db_session, species=make_species(db_session, smiles="[NH]N", multiplicity=2))
+    calcs = [make_calculation(db_session, species_entry_id=entry.id, type=CalculationType.freq) for _ in range(2)]
+    other = make_calculation(db_session, species_entry_id=entry.id, type=CalculationType.sp)  # another deposit's
+    masked = attach_artifact(db_session, calculation=calcs[0], sha256="a" * 64, filename="freq.out")
+    masked.original_sha256, masked.masking_rule, masked.masking_rule_version = "b" * 64, ArtifactMaskingRule.gaussian_timing, 1
+    attach_artifact(db_session, calculation=calcs[1], sha256="c" * 64, filename="sp.out")
+    attach_artifact(db_session, calculation=calcs[1], kind=ArtifactKind.input, sha256="d" * 64, filename="in.gjf")
+    attach_artifact(db_session, calculation=other, sha256="e" * 64, filename="elsewhere.out")
+    submission = create_submission(db_session, created_by=network.created_by or 1, submission_kind=SubmissionKind.network_pdep, title="n")
+    db_session.flush()
+    for kind, record in [(SubmissionRecordType.network, network)] + [(SubmissionRecordType.calculation, c) for c in calcs]:
+        link_record(db_session, submission=submission, record_type=kind, record_id=record.id)
+    db_session.flush()
+
+    row = next(n for n in snapshot_cases.network_n2h3(db_session)["networks"] if n["name"] == "N2H3")
+    assert row["output_logs"] == {"files": 2, "distinct_files": 2, "stored_masked": 1, "calculations_with_a_log": 2}

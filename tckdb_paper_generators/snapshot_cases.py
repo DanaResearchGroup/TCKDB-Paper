@@ -876,6 +876,34 @@ def _evaluate(session: Session, nk: NetworkKinetics) -> dict[str, Any]:
     }
 
 
+def _network_output_logs(session: Session, network: Network) -> dict[str, int]:
+    """Output logs stored on the calculations the network's own submission deposited (other sources' logs on the same
+    species are not counted)."""
+    from app.db.models.calculation import CalculationArtifact
+    from app.db.models.common import ArtifactKind
+
+    submissions = select(SubmissionRecordLink.submission_id).where(
+        SubmissionRecordLink.record_type == SubmissionRecordType.network, SubmissionRecordLink.record_id == network.id
+    )
+    calculations = select(SubmissionRecordLink.record_id).where(
+        SubmissionRecordLink.record_type == SubmissionRecordType.calculation,
+        SubmissionRecordLink.submission_id.in_(submissions),
+    )
+    rows = list(
+        session.execute(
+            select(CalculationArtifact.calculation_id, CalculationArtifact.sha256, CalculationArtifact.masking_rule).where(
+                CalculationArtifact.kind == ArtifactKind.output_log, CalculationArtifact.calculation_id.in_(calculations)
+            )
+        )
+    )
+    return {
+        "files": len(rows),
+        "distinct_files": len({sha for _, sha, _ in rows}),
+        "stored_masked": sum(1 for _, _, rule in rows if rule is not None),
+        "calculations_with_a_log": len({calc for calc, _, _ in rows}),
+    }
+
+
 def network_n2h3(session: Session) -> dict[str, Any]:
     """Per stored network: wells, channels by kind, k(T, P) forms; and k(1000 K, 1 bar) of NH3N -> N2H3."""
     out = []
@@ -917,6 +945,7 @@ def network_n2h3(session: Session) -> dict[str, Any]:
                 "channels": channel_rows,
                 "kinetics_forms_by_model_kind": dict(sorted(forms.items())),
                 "solves": len(network.solves),
+                "output_logs": _network_output_logs(session, network),
                 "nh3n_to_n2h3": sorted(target, key=content_key),
             }
         )

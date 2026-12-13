@@ -391,6 +391,23 @@ def _selection_session(session: Session):
     return session, False
 
 
+def _reference_tier_thermo_ids(session: Session, entry_id: int) -> set[int]:
+    """Ids of the entry's thermo records that are reference tier (no calculation behind them), read from their reviews."""
+    from app.db.models.common import SubmissionRecordType
+    from app.db.models.record_review import RecordReview
+    from app.services.scientific_read.reference_tier import is_reference_tier
+
+    ids = list(session.scalars(select(Thermo.id).where(Thermo.species_entry_id == entry_id)))
+    found = dict(
+        session.execute(
+            select(RecordReview.record_id, RecordReview.evidence_basis).where(
+                RecordReview.record_type == SubmissionRecordType.thermo, RecordReview.record_id.in_(ids)
+            )
+        ).all()
+    )
+    return {i for i in ids if is_reference_tier(found.get(i))}
+
+
 def thermo_selection_outcomes(session: Session) -> dict[str, Any]:
     """Return the H298 selection answer for each species entry with a thermo record."""
     from app.schemas.reads.scientific_thermo_selection import ThermoSelectionRequest, ThermoSelectionTargetIn
@@ -404,9 +421,13 @@ def thermo_selection_outcomes(session: Session) -> dict[str, Any]:
         rows: list[dict[str, Any]] = []
         tally: Counter[str] = Counter()
         reasons: Counter[str] = Counter()
+        left_out = 0
+        only_reference = 0
         for entry in entries:
             selection, _ = run_selection(work, species_entry_id=entry.id, body=body)
             manifest = selection.manifest
+            not_shown = len(_reference_tier_thermo_ids(work, entry.id))
+            left_out += not_shown
             decision = manifest.get("decision") or {}
             candidates = sorted(manifest.get("candidates") or [], key=lambda c: c["thermo_ref"])
             eligible = [c["thermo_ref"] for c in candidates if c.get("eligible")]
@@ -415,6 +436,7 @@ def thermo_selection_outcomes(session: Session) -> dict[str, Any]:
                     reasons[reason["code"]] += 1
             outcome = selection.outcome.value
             tally[outcome] += 1
+            only_reference += 1 if not_shown and not candidates else 0
             rows.append(
                 {
                     "species_entry_ref": entry.public_ref,
@@ -422,6 +444,7 @@ def thermo_selection_outcomes(session: Session) -> dict[str, Any]:
                     "multiplicity": entry.species.multiplicity,
                     "outcome": outcome,
                     "thermo_records": len(candidates),
+                    "reference_tier_records_left_out": not_shown,
                     "eligible_thermo_refs": eligible,
                     "selected_thermo_ref": decision.get("selected_ref"),
                     "reason_codes": sorted({r["code"] for c in candidates for r in c["assessment"]["reasons"]}),
@@ -432,6 +455,12 @@ def thermo_selection_outcomes(session: Session) -> dict[str, Any]:
             "species_entries_assessed": len(rows),
             "outcomes": dict(sorted(tally.items())),
             "candidate_reason_codes": dict(sorted(reasons.items())),
+            "reference_tier": {
+                "records_left_out": left_out,
+                "species_entries_with_only_reference_tier_records": only_reference,
+                "note": "records with no calculation behind them; the selection is asked without include_reference, "
+                "so they are counted here and are in no other count",
+            },
             "entries": rows,
         }
     finally:
